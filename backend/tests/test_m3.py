@@ -1,4 +1,5 @@
 import io
+import logging
 import pytest
 from unittest.mock import patch, MagicMock
 from uuid import uuid4
@@ -154,6 +155,21 @@ def test_process_document_pipeline_mocked(db_session, mock_pdf_loader):
         assert "text" in chunk
         assert chunk["user_id"] == user_id
         assert chunk["document_id"] == document_id
+
+
+def test_process_document_pipeline_rejects_empty_text(db_session, mock_pdf_loader):
+    settings = get_settings()
+    mock_pdf_loader.return_value.load.return_value = [
+        LCDocument(page_content=" \n\t ", metadata={"page": 0}),
+    ]
+
+    with pytest.raises(ValueError, match="no extractable text"):
+        process_document_pipeline(
+            pdf_bytes=b"%PDF-1.4 dummy content",
+            document_id=str(uuid4()),
+            user_id=str(uuid4()),
+            settings=settings,
+        )
 
 
 def test_process_document_pipeline_user_isolation(db_session, mock_pdf_loader):
@@ -386,6 +402,98 @@ def test_document_upload_api_mocked(db_session, mock_pdf_loader):
     assert data["document"]["status"] == "indexed"
     assert data["simulated"] is False
     assert data["document"]["chunk_count"] >= 1
+
+
+def test_document_upload_empty_text_returns_failed_result_and_logs(
+    db_session, mock_pdf_loader, caplog
+):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    mock_pdf_loader.return_value.load.return_value = []
+    caplog.set_level(logging.ERROR, logger="app.api.documents")
+
+    response = TestClient(app).post(
+        "/api/v1/documents/upload",
+        files={"file": ("scanned.pdf", io.BytesIO(b"%PDF-1.4 dummy"), "application/pdf")},
+    )
+
+    assert response.status_code == 200
+    document = response.json()["document"]
+    assert document["status"] == "failed"
+    assert document["error"] == "PDF contains no extractable text"
+    assert "Document ingestion failed during upload" in caplog.text
+
+
+def test_document_upload_enforces_limit_while_reading_and_returns_413(
+    db_session, monkeypatch
+):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    settings = Settings(max_upload_mb=1)
+    monkeypatch.setitem(app.dependency_overrides, get_settings, lambda: settings)
+    content = b"%PDF-1.4" + b"x" * settings.max_upload_bytes
+
+    response = TestClient(app).post(
+        "/api/v1/documents/upload",
+        files={"file": ("large.pdf", io.BytesIO(content), "application/pdf")},
+    )
+
+    assert response.status_code == 413
+    assert response.json()["detail"] == "File exceeds maximum size of 1MB"
+
+
+def test_read_upload_with_limit_stops_after_limit_plus_one_byte():
+    import asyncio
+    from fastapi import HTTPException
+    from app.api.documents import _read_upload_with_limit
+
+    class TrackedUpload:
+        def __init__(self):
+            self.remaining = 11
+            self.requested_sizes = []
+
+        async def read(self, size):
+            self.requested_sizes.append(size)
+            chunk_size = min(size, self.remaining)
+            self.remaining -= chunk_size
+            return b"x" * chunk_size
+
+    settings = Settings(max_upload_mb=0)
+    upload = TrackedUpload()
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(_read_upload_with_limit(upload, settings))
+
+    assert exc_info.value.status_code == 413
+    assert sum(upload.requested_sizes) == 1
+    assert upload.remaining == 10
+
+
+def test_retry_empty_text_returns_failed_result_and_logs(
+    db_session, mock_pdf_loader, caplog
+):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    client = TestClient(app)
+    upload_response = client.post(
+        "/api/v1/documents/upload",
+        files={"file": ("retry.pdf", io.BytesIO(b"%PDF-1.4 dummy"), "application/pdf")},
+    )
+    assert upload_response.status_code == 200
+    document_id = upload_response.json()["document"]["id"]
+
+    mock_pdf_loader.return_value.load.return_value = []
+    caplog.set_level(logging.ERROR, logger="app.api.documents")
+    response = client.post(f"/api/v1/documents/{document_id}/retry")
+
+    assert response.status_code == 200
+    document = response.json()["document"]
+    assert document["status"] == "failed"
+    assert document["error"] == "PDF contains no extractable text"
+    assert "Document ingestion failed during retry" in caplog.text
 
 
 def test_document_delete_api_mocked(db_session, mock_pdf_loader):

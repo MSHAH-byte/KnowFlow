@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends, File, HTTPException, status, UploadFile
 from uuid import UUID
 
@@ -10,6 +12,24 @@ from app.services.ingestion import IngestionService
 
 
 router = APIRouter(tags=["documents"])
+logger = logging.getLogger(__name__)
+
+
+async def _read_upload_with_limit(file: UploadFile, settings: Settings) -> bytes:
+    content = bytearray()
+    while len(content) <= settings.max_upload_bytes:
+        remaining = settings.max_upload_bytes + 1 - len(content)
+        chunk = await file.read(min(64 * 1024, remaining))
+        if not chunk:
+            break
+        content.extend(chunk)
+
+    if len(content) > settings.max_upload_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File exceeds maximum size of {settings.max_upload_mb}MB",
+        )
+    return bytes(content)
 
 
 @router.get("/documents", response_model=list[KnowFlowDocument])
@@ -81,7 +101,7 @@ async def upload_document(
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported")
 
-    content = await file.read()
+    content = await _read_upload_with_limit(file, settings)
 
     # Validate PDF
     ingestion_service = IngestionService(db, settings)
@@ -113,9 +133,12 @@ async def upload_document(
     try:
         # Process document synchronously (pass bytes to avoid double-read)
         doc = ingestion_service.process_document(user_id, doc.id, pdf_bytes=content)
-    except Exception as e:
-        # Error already handled in process_document
-        pass
+    except Exception:
+        logger.exception(
+            "Document ingestion failed during upload: user_id=%s document_id=%s",
+            user_id,
+            doc.id,
+        )
 
     # Return result
     return UploadResult(
@@ -202,8 +225,12 @@ async def retry_document(
     ingestion_service = IngestionService(db, settings)
     try:
         doc = ingestion_service.process_document(user_id, doc_id, pdf_bytes=pdf_bytes)
-    except Exception as e:
-        pass
+    except Exception:
+        logger.exception(
+            "Document ingestion failed during retry: user_id=%s document_id=%s",
+            user_id,
+            doc.id,
+        )
 
     return UploadResult(
         document=KnowFlowDocument(

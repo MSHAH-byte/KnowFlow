@@ -64,6 +64,8 @@ def process_document_pipeline(
 
         # Extract page count
         page_count = len(docs)
+        if not any(doc.page_content.strip() for doc in docs):
+            raise ValueError("PDF contains no extractable text")
 
         # Split documents with RecursiveCharacterTextSplitter
         splitter = RecursiveCharacterTextSplitter(
@@ -91,6 +93,9 @@ def process_document_pipeline(
                 "chunk_index_global": len(enriched_chunks),
                 "text": doc.page_content,
             })
+
+        if not enriched_chunks:
+            raise ValueError("PDF contains no extractable text")
 
         # Get embeddings (cached from lifespan)
         embeddings = get_embeddings(settings)

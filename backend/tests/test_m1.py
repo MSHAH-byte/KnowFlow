@@ -115,7 +115,7 @@ def test_document_repository_user_isolation(db_session):
 
     deleted = repo.delete(user1.id, doc1.id)
     assert deleted is True
-    assert repo.get_by_id(user1.id, doc1.id).status == "deleted"
+    assert repo.get_by_id(user1.id, doc1.id) is None
 
 
 def test_chunk_repository_user_isolation(db_session):
