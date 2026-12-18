@@ -25,7 +25,7 @@ async def read_settings(
             display_name=settings.display_name,
             email=settings.email,
             workspace_name=settings.workspace_name,
-            provider=settings.provider,
+            provider="Groq",
             top_k=settings.top_k,
             default_scope=settings.default_scope,
         )
@@ -36,7 +36,7 @@ async def read_settings(
             display_name="Alex Morgan",
             email="alex@knowflow.ai",
             workspace_name="Northstar Research",
-            provider="Gemini Flash",
+            provider="Groq",
             top_k=10,
             default_scope="all",
         )
@@ -68,7 +68,7 @@ async def update_settings(
         display_name=settings.display_name,
         email=settings.email,
         workspace_name=settings.workspace_name,
-        provider=settings.provider,
+        provider="Groq",
         top_k=settings.top_k,
         default_scope=settings.default_scope,
     )

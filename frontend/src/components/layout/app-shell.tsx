@@ -4,8 +4,10 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { FileText, History, LayoutDashboard, Menu, MessageSquareText, Plus, Settings, Sparkles, X } from "lucide-react";
+import { FileText, History, LayoutDashboard, LogOut, Menu, MessageSquareText, Plus, Settings, Sparkles, X } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useWorkspace } from "@/context/workspace-context";
+import { logoutOwner, usesHttpApi } from "@/lib/api";
 
 const navigation = [
   { label: "Overview", href: "/dashboard", icon: LayoutDashboard },
@@ -15,11 +17,23 @@ const navigation = [
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { documents, conversations, settings } = useWorkspace();
+  const [authError, setAuthError] = useState("");
+  const { documents, conversations, settings, loadError, refreshWorkspace } = useWorkspace();
   const initials = settings.displayName.split(/\s+/).filter(Boolean).map((part) => part[0]).slice(0, 2).join("").toUpperCase() || "KF";
   const title = navigation.find((item) => pathname.startsWith(item.href))?.label ?? (pathname === "/settings" ? "Settings" : "Research");
+
+  async function signOut() {
+    setAuthError("");
+    try {
+      await logoutOwner();
+      router.replace("/login");
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : "Sign-out failed.");
+    }
+  }
 
   return <div className="app-shell">
     <div className={`sidebar-backdrop ${mobileOpen ? "is-visible" : ""}`} onClick={() => setMobileOpen(false)} />
@@ -33,12 +47,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="sidebar-spacer" />
       {conversations.slice(0, 2).length > 0 && <div className="sidebar-recent"><div className="nav-caption">RECENT CHATS</div>{conversations.slice(0, 2).map((chat) => <Link href={`/chat/${chat.id}`} key={chat.id} className="recent-chat-link"><MessageSquareText size={14} /><span>{chat.title}</span></Link>)}</div>}
       <Link href="/settings" className={`nav-link settings-link ${pathname === "/settings" ? "nav-active" : ""}`}><Settings size={17} strokeWidth={1.8} /><span>Settings</span></Link>
-      <div className="profile-card"><div className="profile-avatar">{initials}</div><div className="profile-copy"><b>{settings.displayName}</b><small>Personal workspace</small></div></div>
+      <div className="profile-card"><div className="profile-avatar">{initials}</div><div className="profile-copy"><b>{settings.displayName}</b><small>Personal workspace</small></div>{usesHttpApi && <button className="icon-button" aria-label="Sign out" title="Sign out" onClick={() => void signOut()}><LogOut size={16} /></button>}</div>
     </aside>
     <div className="main-column">
-      <header className="topbar"><button className="icon-button menu-toggle" aria-label="Open navigation" onClick={() => setMobileOpen(true)}><Menu size={19} /></button><div className="breadcrumbs"><span>Workspace</span><span className="crumb-sep">/</span><b>{title}</b></div><div className="topbar-right"><span className="demo-pill"><span /> Demo workspace</span><Link href="/documents" className="button button-primary button-sm"><Plus size={15} /> Add documents</Link></div></header>
-      <main className="main-content">{children}</main>
-      <footer className="demo-footer"><Sparkles size={13} /> KnowFlow AI demo · Uploads and answers are simulated</footer>
+      <header className="topbar"><button className="icon-button menu-toggle" aria-label="Open navigation" onClick={() => setMobileOpen(true)}><Menu size={19} /></button><div className="breadcrumbs"><span>Workspace</span><span className="crumb-sep">/</span><b>{title}</b></div><div className="topbar-right"><span className="demo-pill"><span /> {usesHttpApi ? "Connected workspace" : "Demo workspace"}</span><Link href="/documents" className="button button-primary button-sm"><Plus size={15} /> Add documents</Link></div></header>
+      <main className="main-content">{authError && <div className="error-callout" role="alert">{authError}</div>}{loadError && <div className="error-callout" role="alert">{loadError}<button className="text-button" onClick={() => void refreshWorkspace()}>Retry</button></div>}{children}</main>
+      <footer className="demo-footer"><Sparkles size={13} /> {usesHttpApi ? "KnowFlow AI · Grounded answers from your documents" : "KnowFlow AI demo · Uploads and answers are simulated"}</footer>
     </div>
   </div>;
 }

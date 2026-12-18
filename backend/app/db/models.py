@@ -18,6 +18,25 @@ class Base(DeclarativeBase):
     pass
 
 
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -226,7 +245,7 @@ class WorkspaceSettings(Base):
     display_name: Mapped[str] = mapped_column(String(255), default="")
     email: Mapped[str] = mapped_column(String(255), default="")
     workspace_name: Mapped[str] = mapped_column(String(255), default="")
-    provider: Mapped[str] = mapped_column(String(64), default="Gemini Flash")
+    provider: Mapped[str] = mapped_column(String(64), default="Groq")
     top_k: Mapped[int] = mapped_column(default=10)
     default_scope: Mapped[str] = mapped_column(String(32), default="all")
 

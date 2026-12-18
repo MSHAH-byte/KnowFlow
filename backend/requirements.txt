@@ -12,6 +12,7 @@ boto3==1.35.15
 langchain==1.4.2
 langchain-community==0.4.2
 langchain-chroma==1.1.0
+langchain-groq==1.2.1
 langchain-huggingface==1.2.2
 langchain-text-splitters==1.1.2
 pypdf==6.19.0

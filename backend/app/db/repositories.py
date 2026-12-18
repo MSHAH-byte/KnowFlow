@@ -1,12 +1,14 @@
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Optional, List
 from uuid import UUID
 
-from sqlalchemy import select, func
+from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models import (
     User,
+    AuthSession,
     WorkspaceSettings,
     Document,
     Chunk,
@@ -40,6 +42,39 @@ class UserRepository:
         return user
 
 
+class AuthSessionRepository:
+    def __init__(self, db: Session):
+        self.db = db
+
+    def create(self, user_id: UUID, token_hash: str, expires_at: datetime) -> AuthSession:
+        session = AuthSession(
+            user_id=user_id,
+            token_hash=token_hash,
+            expires_at=expires_at,
+        )
+        self.db.add(session)
+        self.db.flush()
+        return session
+
+    def get_active(self, token_hash: str, now: datetime) -> Optional[AuthSession]:
+        return self.db.scalar(
+            select(AuthSession).where(
+                AuthSession.token_hash == token_hash,
+                AuthSession.revoked_at.is_(None),
+                AuthSession.expires_at > now,
+            )
+        )
+
+    def revoke(self, token_hash: str, now: datetime) -> None:
+        self.db.execute(
+            update(AuthSession)
+            .where(
+                AuthSession.token_hash == token_hash,
+                AuthSession.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+
 class WorkspaceSettingsRepository:
     def __init__(self, db: Session):
         self.db = db
@@ -53,7 +88,7 @@ class WorkspaceSettingsRepository:
         display_name: str = "",
         email: str = "",
         workspace_name: str = "",
-        provider: str = "Gemini Flash",
+        provider: str = "Groq",
         top_k: int = 10,
         default_scope: str = "all",
     ) -> WorkspaceSettings:
@@ -217,13 +252,74 @@ class ConversationRepository:
             self.db.flush()
         return conv
 
+    def update_scope(
+        self,
+        user_id: UUID,
+        conversation_id: UUID,
+        scope_mode: str,
+        document_ids: List[UUID],
+    ) -> Optional[Conversation]:
+        conv = self.get_by_id(user_id, conversation_id)
+        if not conv:
+            return None
+
+        requested_ids = set(document_ids)
+        if requested_ids:
+            owned_ids = set(
+                self.db.scalars(
+                    select(Document.id).where(
+                        Document.user_id == user_id,
+                        Document.id.in_(requested_ids),
+                    )
+                )
+            )
+            if owned_ids != requested_ids:
+                return None
+
+        conv.scope_mode = scope_mode
+        existing_links = {
+            link.document_id: link for link in conv.document_links
+        }
+        for document_id, link in existing_links.items():
+            if document_id not in requested_ids:
+                self.db.delete(link)
+        for document_id in requested_ids - set(existing_links):
+            self.db.add(
+                ConversationDocument(
+                    conversation_id=conversation_id,
+                    document_id=document_id,
+                )
+            )
+        self.db.flush()
+        return conv
+
     def add_documents(self, user_id: UUID, conversation_id: UUID, document_ids: List[UUID]) -> bool:
         conv = self.get_by_id(user_id, conversation_id)
         if not conv:
             return False
-        for doc_id in document_ids:
-            link = ConversationDocument(conversation_id=conversation_id, document_id=doc_id)
-            self.db.add(link)
+        requested_ids = set(document_ids)
+        if requested_ids:
+            owned_ids = set(
+                self.db.scalars(
+                    select(Document.id).where(
+                        Document.user_id == user_id,
+                        Document.id.in_(requested_ids),
+                    )
+                )
+            )
+            if owned_ids != requested_ids:
+                return False
+
+        linked_ids = {
+            link.document_id for link in conv.document_links
+        }
+        for doc_id in requested_ids - linked_ids:
+            self.db.add(
+                ConversationDocument(
+                    conversation_id=conversation_id,
+                    document_id=doc_id,
+                )
+            )
         self.db.flush()
         return True
 
@@ -231,7 +327,13 @@ class ConversationRepository:
         conv = self.get_by_id(user_id, conversation_id)
         if not conv:
             return []
-        return [link.document_id for link in conv.document_links]
+        return list(
+            self.db.scalars(
+                select(ConversationDocument.document_id)
+                .where(ConversationDocument.conversation_id == conversation_id)
+                .order_by(ConversationDocument.document_id)
+            )
+        )
 
     def delete(self, user_id: UUID, conversation_id: UUID) -> bool:
         conv = self.get_by_id(user_id, conversation_id)
@@ -316,65 +418,84 @@ class MessageRepository:
         )
 
     def claim_request(
-        self, user_id: UUID, conversation_id: UUID, idempotency_key: str, payload_hash: str, claim_token: str, lease_seconds: int
+        self,
+        user_id: UUID,
+        conversation_id: UUID,
+        idempotency_key: str,
+        payload_hash: str,
+        claim_token: str,
+        lease_seconds: int,
+        content: str = "",
     ) -> tuple[Optional[Message], bool]:
-        """Try to claim a request. Returns (message, is_new_claim)."""
-        from datetime import datetime, timedelta, timezone
-
+        """Claim a request, or atomically take over a failed/expired claim."""
+        now = datetime.now(timezone.utc)
+        lease_expires_at = now + timedelta(seconds=lease_seconds)
         existing = self.get_by_idempotency_key(conversation_id, idempotency_key)
+
         if existing:
+            self.db.refresh(existing)
             if existing.payload_hash != payload_hash:
-                return None, False  # payload mismatch
+                return None, False
             if existing.claim_status == "completed":
-                return existing, False  # already completed
-            if existing.claim_status == "failed":
-                # Take over failed claim
-                existing.claim_status = "processing"
-                existing.claim_token = claim_token
-                existing.lease_expires_at = datetime.now(timezone.utc) + timedelta(seconds=lease_seconds)
-                self.db.flush()
+                return existing, False
+
+            takeover = self.db.execute(
+                update(Message)
+                .where(
+                    Message.id == existing.id,
+                    Message.claim_token == existing.claim_token,
+                    or_(
+                        Message.claim_status == "failed",
+                        and_(
+                            Message.claim_status == "processing",
+                            Message.lease_expires_at.is_not(None),
+                            Message.lease_expires_at <= now,
+                        ),
+                    ),
+                )
+                .values(
+                    claim_status="processing",
+                    claim_token=claim_token,
+                    lease_expires_at=lease_expires_at,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            if takeover.rowcount == 1:
+                self.db.refresh(existing)
                 return existing, True
-            # Check lease expiry
-            if existing.lease_expires_at and existing.lease_expires_at < datetime.now(timezone.utc):
-                # Stale lease - take over
-                existing.claim_token = claim_token
-                existing.lease_expires_at = datetime.now(timezone.utc) + timedelta(seconds=lease_seconds)
+            self.db.refresh(existing)
+            return existing, False
+
+        try:
+            with self.db.begin_nested():
+                new_message = Message(
+                    user_id=user_id,
+                    conversation_id=conversation_id,
+                    role="user",
+                    content=content,
+                    idempotency_key=idempotency_key,
+                    payload_hash=payload_hash,
+                    claim_status="processing",
+                    claim_token=claim_token,
+                    lease_expires_at=lease_expires_at,
+                )
+                self.db.add(new_message)
                 self.db.flush()
-                return existing, True
-            if existing.claim_status == "processing":
-                return existing, False  # in progress by another
-        # Create new claim
-        new_msg = Message(
-            user_id=user_id,
-            conversation_id=conversation_id,
-            role="user",
-            content="",
-            idempotency_key=idempotency_key,
-            payload_hash=payload_hash,
-            claim_status="processing",
-            claim_token=claim_token,
-            lease_expires_at=datetime.now(timezone.utc) + timedelta(seconds=lease_seconds),
-        )
-        self.db.add(new_msg)
-        self.db.flush()
-        return new_msg, True
+            return new_message, True
+        except IntegrityError:
+            existing = self.get_by_idempotency_key(
+                conversation_id,
+                idempotency_key,
+            )
+            if not existing or existing.payload_hash != payload_hash:
+                return None, False
+            return existing, False
 
     def complete_claim(
         self, user_id: UUID, conversation_id: UUID, idempotency_key: str, claim_token: str,
         content: str, evidence: Optional[str], llm_provider: Optional[str], llm_model: Optional[str]
     ) -> Optional[Message]:
         """Complete a claim if still owned. Returns assistant message or None if lost."""
-        from datetime import datetime, timezone
-
-        msg = self.get_by_idempotency_key(conversation_id, idempotency_key)
-        if not msg or msg.claim_token != claim_token or msg.claim_status != "processing":
-            return None
-
-        # Update user message
-        msg.claim_status = "completed"
-        msg.user_id = user_id
-
-        # Create assistant message
         assistant = Message(
             user_id=user_id,
             conversation_id=conversation_id,
@@ -384,20 +505,69 @@ class MessageRepository:
             llm_provider=llm_provider,
             llm_model=llm_model,
         )
-        self.db.add(assistant)
-        self.db.flush()
-
-        msg.assistant_message_id = assistant.id
-        self.db.flush()
+        with self.db.begin_nested():
+            self.db.add(assistant)
+            self.db.flush()
+            completed = self.db.execute(
+                update(Message)
+                .where(
+                    Message.user_id == user_id,
+                    Message.conversation_id == conversation_id,
+                    Message.idempotency_key == idempotency_key,
+                    Message.claim_token == claim_token,
+                    Message.claim_status == "processing",
+                )
+                .values(
+                    claim_status="completed",
+                    assistant_message_id=assistant.id,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            if completed.rowcount != 1:
+                self.db.delete(assistant)
+                self.db.flush()
+                return None
+            claim = self.get_by_idempotency_key(conversation_id, idempotency_key)
+            if claim:
+                self.db.refresh(claim)
         return assistant
 
     def fail_claim(self, conversation_id: UUID, idempotency_key: str, claim_token: str) -> bool:
-        msg = self.get_by_idempotency_key(conversation_id, idempotency_key)
-        if msg and msg.claim_token == claim_token and msg.claim_status == "processing":
-            msg.claim_status = "failed"
-            self.db.flush()
-            return True
-        return False
+        failed = self.db.execute(
+            update(Message)
+            .where(
+                Message.conversation_id == conversation_id,
+                Message.idempotency_key == idempotency_key,
+                Message.claim_token == claim_token,
+                Message.claim_status == "processing",
+            )
+            .values(claim_status="failed")
+            .execution_options(synchronize_session=False)
+        )
+        return failed.rowcount == 1
+
+    def renew_claim(
+        self,
+        conversation_id: UUID,
+        idempotency_key: str,
+        claim_token: str,
+        lease_seconds: int,
+    ) -> bool:
+        renewed = self.db.execute(
+            update(Message)
+            .where(
+                Message.conversation_id == conversation_id,
+                Message.idempotency_key == idempotency_key,
+                Message.claim_token == claim_token,
+                Message.claim_status == "processing",
+            )
+            .values(
+                lease_expires_at=datetime.now(timezone.utc)
+                + timedelta(seconds=lease_seconds)
+            )
+            .execution_options(synchronize_session=False)
+        )
+        return renewed.rowcount == 1
 
 
 class CitationRepository:

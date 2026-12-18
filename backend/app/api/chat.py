@@ -1,20 +1,21 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends
 from uuid import UUID
 
+from sqlalchemy.orm import Session
+
 from app.config import Settings, get_settings
-from app.deps import get_current_user_id, require_production_auth
+from app.deps import get_db_session, require_production_auth
 from app.schemas import ChatRequest, ChatResponse
+from app.services.qa import process_chat_request
 
 router = APIRouter(tags=["chat"])
 
 
 @router.post("/chat", response_model=ChatResponse)
-async def chat(
+def chat(
     request: ChatRequest,
     settings: Settings = Depends(get_settings),
     user_id: UUID = Depends(require_production_auth),
+    db: Session = Depends(get_db_session),
 ):
-    raise HTTPException(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail="Chat endpoint not implemented in this milestone",
-    )
+    return process_chat_request(db, user_id, request, settings)

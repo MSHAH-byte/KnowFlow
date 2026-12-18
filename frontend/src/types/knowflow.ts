@@ -35,7 +35,7 @@ export interface KnowFlowDocument {
 
 export interface Citation {
   id: string;
-  documentId: string;
+  documentId: string | null;
   page: number;
   chunkId: string;
   passage: string;
@@ -50,6 +50,8 @@ export interface Message {
   citations: Citation[];
   evidence?: EvidenceStatus;
   feedback?: "helpful" | "not-helpful";
+  idempotencyKey?: string;
+  error?: string;
 }
 
 export interface Conversation {
@@ -67,6 +69,7 @@ export interface ChatRequest {
   question: string;
   documentIds: string[];
   scopeMode: ScopeMode;
+  idempotencyKey?: string;
 }
 
 export interface ChatResponse {
@@ -76,14 +79,14 @@ export interface ChatResponse {
 
 export interface UploadResult {
   document: KnowFlowDocument;
-  simulated: true;
+  simulated: boolean;
 }
 
 export interface WorkspaceSettings {
   displayName: string;
   email: string;
   workspaceName: string;
-  provider: "Ollama (local)" | "Groq (planned)";
+  provider: string;
   topK: number;
   defaultScope: ScopeMode;
 }

@@ -16,7 +16,6 @@ async def health_check(
     model_state = get_model_state()
 
     llm_status = {
-        "gemini": bool(settings.gemini_api_key),
         "groq": bool(settings.groq_api_key),
     }
 

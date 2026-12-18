@@ -36,4 +36,4 @@ export const seedConversations: Conversation[] = [
   { id: "chat-energy", title: "Energy storage market signals", documentIds: ["doc-energy"], scopeMode: "single", createdAt: day(7), updatedAt: day(6), messages: [] },
 ];
 
-export const seedSettings: WorkspaceSettings = { displayName: "Alex Morgan", email: "alex@knowflow.ai", workspaceName: "Northstar Research", provider: "Ollama (local)", topK: 10, defaultScope: "all" };
+export const seedSettings: WorkspaceSettings = { displayName: "Alex Morgan", email: "alex@knowflow.ai", workspaceName: "Northstar Research", provider: "Groq", topK: 10, defaultScope: "all" };

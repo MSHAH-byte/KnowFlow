@@ -1,8 +1,11 @@
 from functools import lru_cache
+import os
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field
+from app.auth_security import is_valid_password_hash
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -32,17 +35,50 @@ class Settings(BaseSettings):
     r2_access_key_id: str = ""
     r2_secret_access_key: str = ""
 
-    gemini_api_key: str = ""
-    gemini_model: str = "gemini-1.5-flash"
     groq_api_key: str = ""
-    groq_model: str = "llama-3.1-8b-instant"
+    groq_model: str = "openai/gpt-oss-120b"
+
+    owner_email: str = ""
+    owner_password_hash: str = ""
+    auth_session_ttl_seconds: int = Field(default=86400, ge=300, le=2592000)
 
     ollama_enabled: bool = False
     ollama_model: str = "eduai-finetuned:latest"
     ollama_base_url: str = "http://localhost:11434"
 
+    @model_validator(mode="after")
+    def validate_deployment_environment(self):
+        on_render = os.getenv("RENDER", "").lower() == "true"
+        if on_render and not self.is_production:
+            raise ValueError("APP_ENV must be production on Render")
+
+        if self.is_production:
+            try:
+                self.resolve_database_url()
+                self.resolve_migration_database_url()
+            except RuntimeError as exc:
+                raise ValueError(str(exc)) from exc
+            if not self.owner_email or not self.owner_password_hash:
+                raise ValueError("OWNER_EMAIL and OWNER_PASSWORD_HASH are required in production")
+            if not is_valid_password_hash(self.owner_password_hash):
+                raise ValueError("OWNER_PASSWORD_HASH must be a supported scrypt hash")
+            origin = urlsplit(self.frontend_origin)
+            if (
+                origin.scheme != "https"
+                or not origin.netloc
+                or origin.path
+                or origin.query
+                or origin.fragment
+                or origin.username
+                or origin.password
+            ):
+                raise ValueError("FRONTEND_ORIGIN must be an HTTPS origin without a path")
+        return self
+
     idempotency_lease_seconds: int = 180
     idempotency_generation_timeout_seconds: int = 60
+    evidence_min_relevance: float = 0.35
+    evidence_sufficient_relevance: float = 0.65
 
     max_upload_mb: int = 25
 

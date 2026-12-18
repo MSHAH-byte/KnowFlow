@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 DocumentStatus = Literal[
@@ -45,49 +45,116 @@ class KnowFlowDocument(BaseModel):
 
 
 class Citation(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
     id: str
-    document_id: str
+    document_id: Optional[str] = Field(alias="documentId")
     page: int
-    chunk_id: str
+    chunk_id: str = Field(alias="chunkId")
     passage: str
     relevance: float
 
 
 class Message(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
     id: str
     role: Literal["user", "assistant"]
     content: str
-    created_at: datetime
-    citations: list[Citation] = []
+    created_at: datetime = Field(alias="createdAt")
+    citations: list[Citation] = Field(default_factory=list)
     evidence: Optional[EvidenceStatus] = None
     feedback: Optional[Literal["helpful", "not-helpful"]] = None
-    idempotency_key: Optional[str] = None
+    idempotency_key: Optional[str] = Field(default=None, alias="idempotencyKey")
 
 
 class Conversation(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
     id: str
     title: str
-    document_ids: list[str]
-    scope_mode: ScopeMode
-    messages: list[Message] = []
-    created_at: datetime
-    updated_at: datetime
+    document_ids: list[str] = Field(alias="documentIds")
+    scope_mode: ScopeMode = Field(alias="scopeMode")
+    messages: list[Message] = Field(default_factory=list)
+    created_at: datetime = Field(alias="createdAt")
+    updated_at: datetime = Field(alias="updatedAt")
+
+
+class ConversationCreateRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    document_ids: list[UUID] = Field(default_factory=list, alias="documentIds")
+    scope_mode: ScopeMode = Field(alias="scopeMode")
+
+    @field_validator("document_ids")
+    @classmethod
+    def document_ids_must_be_unique(cls, value: list[UUID]) -> list[UUID]:
+        if len(value) != len(set(value)):
+            raise ValueError("Document IDs must be unique")
+        return value
+
+    @field_validator("scope_mode")
+    @classmethod
+    def scope_requires_documents(cls, value: ScopeMode, info):
+        document_ids = info.data.get("document_ids", [])
+        if value == "single" and len(document_ids) != 1:
+            raise ValueError("Single scope requires exactly one document")
+        if value == "selected" and not document_ids:
+            raise ValueError("Selected scope requires at least one document")
+        return value
+
+
+class ConversationRenameRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+
+    @field_validator("title")
+    @classmethod
+    def title_must_not_be_blank(cls, value: str) -> str:
+        title = value.strip()
+        if not title:
+            raise ValueError("Title cannot be blank")
+        return title
 
 
 class ChatRequest(BaseModel):
-    conversation_id: str
-    question: str
-    document_ids: list[str]
-    scope_mode: ScopeMode
-    idempotency_key: Optional[str] = None
+    model_config = ConfigDict(populate_by_name=True)
+    conversation_id: UUID = Field(alias="conversationId")
+    question: str = Field(min_length=1, max_length=10000)
+    document_ids: list[UUID] = Field(default_factory=list, alias="documentIds")
+    scope_mode: ScopeMode = Field(alias="scopeMode")
+    idempotency_key: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        alias="idempotencyKey",
+    )
+
+    @field_validator("question")
+    @classmethod
+    def question_must_not_be_blank(cls, value: str) -> str:
+        question = value.strip()
+        if not question:
+            raise ValueError("Question cannot be blank")
+        return question
+
+    @field_validator("document_ids")
+    @classmethod
+    def chat_document_ids_must_be_unique(cls, value: list[UUID]) -> list[UUID]:
+        if len(value) != len(set(value)):
+            raise ValueError("Document IDs must be unique")
+        return value
+
+    @field_validator("scope_mode")
+    @classmethod
+    def chat_scope_requires_documents(cls, value: ScopeMode, info):
+        document_ids = info.data.get("document_ids", [])
+        if value == "single" and len(document_ids) != 1:
+            raise ValueError("Single scope requires exactly one document")
+        if value == "selected" and not document_ids:
+            raise ValueError("Selected scope requires at least one document")
+        return value
 
 
 class ChatResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
     message: Message
-    conversation_id: str
+    conversation_id: str = Field(alias="conversationId")
 
 
 class UploadResult(BaseModel):
@@ -100,7 +167,7 @@ class WorkspaceSettings(BaseModel):
     display_name: str
     email: str
     workspace_name: str
-    provider: str
+    provider: Literal["Groq"] = "Groq"
     top_k: int
     default_scope: ScopeMode
 

@@ -1,5 +1,4 @@
 import pytest
-from uuid import uuid4
 
 from app.db.models import (
     User,
@@ -49,14 +48,15 @@ def test_user_repository_crud(db_session):
 
 def test_workspace_settings_repository(db_session):
     repo = WorkspaceSettingsRepository(db_session)
-    user_id = uuid4()
+    user = UserRepository(db_session).create("settings@test.com", "Alex")
+    user_id = user.id
 
     # Upsert new
     settings = repo.upsert(user_id, display_name="Alex", workspace_name="Test WS")
     assert settings.user_id == user_id
     assert settings.display_name == "Alex"
     assert settings.workspace_name == "Test WS"
-    assert settings.provider == "Gemini Flash"
+    assert settings.provider == "Groq"
     assert settings.top_k == 10
     assert settings.default_scope == "all"
 
@@ -234,7 +234,7 @@ def test_message_repository_user_isolation(db_session):
 
     # Assistant messages
     asst1 = msg_repo.create_assistant_message(
-        user1.id, conv1.id, "Hi there!", evidence="sufficient", llm_provider="gemini", llm_model="gemini-1.5-flash"
+        user1.id, conv1.id, "Hi there!", evidence="sufficient", llm_provider="groq", llm_model="openai/gpt-oss-120b"
     )
     assert asst1.role == "assistant"
     assert asst1.evidence == "sufficient"
@@ -269,7 +269,7 @@ def test_idempotency_claim_workflow(db_session):
     # Complete claim
     assistant = msg_repo.complete_claim(
         user1.id, conv1.id, idem_key, "token-1",
-        "Assistant response", "sufficient", "gemini", "gemini-1.5-flash"
+        "Assistant response", "sufficient", "groq", "openai/gpt-oss-120b"
     )
     assert assistant is not None
     assert assistant.content == "Assistant response"
@@ -277,7 +277,7 @@ def test_idempotency_claim_workflow(db_session):
     # Complete again - should fail (different token)
     assistant2 = msg_repo.complete_claim(
         user1.id, conv1.id, idem_key, "wrong-token",
-        "Another response", "sufficient", "gemini", "gemini-1.5-flash"
+        "Another response", "sufficient", "groq", "openai/gpt-oss-120b"
     )
     assert assistant2 is None
 
@@ -354,7 +354,7 @@ def test_settings_persistence_and_isolation(db_session):
     repo.upsert(user1.id, display_name="User One", workspace_name="WS1", provider="Groq", top_k=20)
 
     # User2 settings
-    repo.upsert(user2.id, display_name="User Two", workspace_name="WS2", provider="Gemini", top_k=5)
+    repo.upsert(user2.id, display_name="User Two", workspace_name="WS2", provider="Groq", top_k=5)
 
     # Retrieve and verify isolation
     s1 = repo.get_by_user_id(user1.id)
@@ -366,7 +366,7 @@ def test_settings_persistence_and_isolation(db_session):
     s2 = repo.get_by_user_id(user2.id)
     assert s2.display_name == "User Two"
     assert s2.workspace_name == "WS2"
-    assert s2.provider == "Gemini"
+    assert s2.provider == "Groq"
     assert s2.top_k == 5
 
     # Cross-user access returns different user_id

@@ -1,6 +1,9 @@
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
+from app.auth_security import hash_password
+from app.config import Settings
 from app.main import app
 
 
@@ -27,7 +30,7 @@ def test_settings_endpoint_local(client):
     data = response.json()
     assert data["display_name"] == "Alex Morgan"
     assert data["workspace_name"] == "Northstar Research"
-    assert data["provider"] == "Gemini Flash"
+    assert data["provider"] == "Groq"
     assert data["top_k"] == 10
     assert data["default_scope"] == "all"
 
@@ -46,3 +49,66 @@ def test_settings_patch_local(client):
     data = response.json()
     assert data["display_name"] == "Test User"
     assert data["top_k"] == 15
+
+
+def test_settings_patch_rejects_unavailable_provider(client):
+    response = client.patch(
+        "/api/v1/settings",
+        json={
+            "display_name": "Test User",
+            "email": "test@example.com",
+            "workspace_name": "Test Workspace",
+            "provider": "Legacy provider",
+            "top_k": 10,
+            "default_scope": "all",
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_render_requires_explicit_production_mode(monkeypatch):
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.delenv("APP_ENV", raising=False)
+
+    with pytest.raises(ValidationError, match="APP_ENV must be production on Render"):
+        Settings(_env_file=None)
+
+
+@pytest.mark.parametrize(
+    ("database_url", "migration_database_url"),
+    [
+        ("sqlite:///./data/app.db", "postgresql+psycopg://localhost/neondb"),
+        ("postgresql+psycopg://localhost/neondb", "sqlite:///./data/app.db"),
+    ],
+)
+def test_production_settings_reject_sqlite_fallback(
+    monkeypatch,
+    database_url,
+    migration_database_url,
+):
+    monkeypatch.delenv("RENDER", raising=False)
+
+    with pytest.raises(ValidationError, match="SQLite not allowed"):
+        Settings(
+            _env_file=None,
+            app_env="production",
+            database_url=database_url,
+            migration_database_url=migration_database_url,
+        )
+
+
+def test_render_accepts_production_postgres_configuration(monkeypatch):
+    monkeypatch.setenv("RENDER", "true")
+    settings = Settings(
+        _env_file=None,
+        app_env="production",
+        database_url="postgresql+psycopg://localhost/knowflow",
+        migration_database_url="postgresql+psycopg://localhost/knowflow",
+        frontend_origin="https://knowflow.example",
+        owner_email="owner@example.com",
+        owner_password_hash=hash_password("a-long-owner-password"),
+    )
+
+    assert settings.is_production
+    assert settings.resolve_database_url().startswith("postgresql+psycopg://")
+    assert settings.resolve_migration_database_url().startswith("postgresql+psycopg://")
