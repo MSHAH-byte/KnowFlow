@@ -1,4 +1,5 @@
 import os
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -21,9 +22,8 @@ from app.db.repositories import (
 )
 from app.deps import get_current_user_id, get_db_session
 from app.exceptions import ServiceUnavailableError
-from app.lifespan import get_model_state
 from app.main import app
-from app.rag.llm import generate_with_groq
+from app.rag.llm import generate_with_configured_provider, generate_with_groq
 from app.schemas import ChatRequest
 from app.services.qa import _LeaseHeartbeat, _payload_hash
 from app.services.retrieval import ScoredChunk, retrieve_chunks
@@ -185,13 +185,13 @@ def _mock_grounded_generation(monkeypatch, environment):
 
     monkeypatch.setattr("app.services.qa.retrieve_chunks", fake_retrieve)
     monkeypatch.setattr(
-        "app.services.qa.generate_with_groq",
+        "app.services.qa.generate_with_configured_provider",
         fake_generate,
     )
     return retrieval_calls, provider_calls
 
 
-def test_retrieval_requires_scope_filters_user_and_reranks(monkeypatch):
+def test_retrieval_requires_scope_filters_user_and_orders_by_similarity(monkeypatch):
     user_id = uuid4()
     document_id = uuid4()
     documents = [
@@ -206,7 +206,7 @@ def test_retrieval_requires_scope_filters_user_and_reranks(monkeypatch):
     ]
 
     class FakeChroma:
-        def similarity_search(self, query, k, filter):
+        def similarity_search_with_relevance_scores(self, query, k, filter):
             assert query == "question"
             assert k == 10
             assert filter == {
@@ -215,18 +215,12 @@ def test_retrieval_requires_scope_filters_user_and_reranks(monkeypatch):
                     {"document_id": {"$in": [str(document_id)]}},
                 ]
             }
-            return documents
-
-    class FakeReranker:
-        def predict(self, pairs):
-            assert pairs == [["question", "Low rank"], ["question", "High rank"]]
-            return [0.1, 2.0]
+            return [(documents[0], 0.21), (documents[1], 0.87)]
 
     monkeypatch.setattr(
         "app.services.retrieval.get_chroma_client",
         lambda settings: FakeChroma(),
     )
-    monkeypatch.setattr(get_model_state(), "reranker", FakeReranker())
 
     results = retrieve_chunks(
         "question",
@@ -238,10 +232,61 @@ def test_retrieval_requires_scope_filters_user_and_reranks(monkeypatch):
         "High rank",
         "Low rank",
     ]
-    assert results[0].relevance > results[1].relevance
+    assert [item.relevance for item in results] == [0.87, 0.21]
 
     with pytest.raises(ValueError, match="at least one document ID"):
         retrieve_chunks("question", user_id, [], Settings())
+
+
+def test_configured_local_ollama_provider_is_selected(monkeypatch):
+    settings = Settings(ollama_enabled=True, ollama_model="local-test-model")
+    calls = []
+
+    class FakeModel:
+        def invoke(self, prompt):
+            calls.append(prompt)
+            return SimpleNamespace(content="Local answer")
+
+    monkeypatch.setattr(
+        "app.rag.llm.create_chat_model",
+        lambda provider, settings, timeout: FakeModel(),
+    )
+
+    result = generate_with_configured_provider("local prompt", settings)
+
+    assert result == ("Local answer", "ollama", "local-test-model")
+    assert calls == ["local prompt"]
+
+
+def test_ollama_chat_model_uses_local_configuration(monkeypatch):
+    from app.rag.llm import create_chat_model
+
+    calls = {}
+
+    class FakeChatOllama:
+        def __init__(self, **kwargs):
+            calls.update(kwargs)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "langchain_ollama",
+        SimpleNamespace(ChatOllama=FakeChatOllama),
+    )
+    settings = Settings(
+        ollama_enabled=True,
+        ollama_model="local-test-model",
+        ollama_base_url="http://localhost:11434",
+    )
+
+    model = create_chat_model("ollama", settings, timeout=30)
+
+    assert isinstance(model, FakeChatOllama)
+    assert calls == {
+        "model": "local-test-model",
+        "base_url": "http://localhost:11434",
+        "temperature": 0,
+        "client_kwargs": {"timeout": 30},
+    }
 
 
 def test_groq_provider_generates_answer(monkeypatch):
@@ -303,7 +348,7 @@ def test_chat_is_scoped_grounded_and_idempotently_replayed(
 
     monkeypatch.setattr("app.services.qa.retrieve_chunks", fake_retrieve)
     monkeypatch.setattr(
-        "app.services.qa.generate_with_groq",
+        "app.services.qa.generate_with_configured_provider",
         fake_generate,
     )
     payload = _chat_payload(
@@ -543,7 +588,7 @@ def test_chat_discards_chunks_outside_authorized_scope(
         return "Supported answer [1](citation-1)", "groq", settings.groq_model
 
     monkeypatch.setattr(
-        "app.services.qa.generate_with_groq",
+        "app.services.qa.generate_with_configured_provider",
         fake_generate,
     )
 
@@ -573,7 +618,7 @@ def test_chat_insufficient_evidence_and_no_eligible_scope(
         lambda *args, **kwargs: [],
     )
     monkeypatch.setattr(
-        "app.services.qa.generate_with_groq",
+        "app.services.qa.generate_with_configured_provider",
         lambda *args, **kwargs: provider_calls.append(True),
     )
 
@@ -624,7 +669,7 @@ def test_chat_in_progress_claim_is_not_generated_twice(
         lambda *args, **kwargs: pytest.fail("A fresh claim should not retrieve"),
     )
     monkeypatch.setattr(
-        "app.services.qa.generate_with_groq",
+        "app.services.qa.generate_with_configured_provider",
         lambda *args, **kwargs: provider_calls.append(True),
     )
     response = environment.client.post(
@@ -670,7 +715,7 @@ def test_postgres_concurrent_same_key_persists_one_response(
 
     monkeypatch.setattr("app.services.qa.retrieve_chunks", fake_retrieve)
     monkeypatch.setattr(
-        "app.services.qa.generate_with_groq",
+        "app.services.qa.generate_with_configured_provider",
         fake_generate,
     )
     payload = _chat_payload(environment, key="m5-postgres-concurrent")

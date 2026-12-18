@@ -6,8 +6,9 @@ from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_core.documents import Document as LCDocument
 
-from app.config import Settings
+from app.config import GEMINI_CHROMA_COLLECTION, Settings
 from app.lifespan import get_model_state
+from app.rag.embeddings import create_embedding_model
 
 
 def get_embeddings(settings: Settings):
@@ -16,12 +17,7 @@ def get_embeddings(settings: Settings):
     if model_state.embeddings is not None:
         return model_state.embeddings
 
-    # Fallback for non-lifespan contexts (tests, scripts)
-    from langchain_huggingface import HuggingFaceEmbeddings
-    return HuggingFaceEmbeddings(
-        model_name=settings.embedding_model_name,
-        cache_folder=settings.hf_home,
-    )
+    return create_embedding_model(settings)
 
 
 def get_chroma_client(settings: Settings):
@@ -34,7 +30,8 @@ def get_chroma_client(settings: Settings):
     from langchain_chroma import Chroma
     embeddings = get_embeddings(settings)
     return Chroma(
-        collection_name="knowflow_docs",
+        collection_name=GEMINI_CHROMA_COLLECTION,
+        collection_metadata={"hnsw:space": "cosine"},
         embedding_function=embeddings,
         persist_directory=settings.chroma_persist_dir,
     )
@@ -96,9 +93,6 @@ def process_document_pipeline(
 
         if not enriched_chunks:
             raise ValueError("PDF contains no extractable text")
-
-        # Get embeddings (cached from lifespan)
-        embeddings = get_embeddings(settings)
 
         # Index in Chroma with user_id and document_id metadata (cached client)
         chroma = get_chroma_client(settings)

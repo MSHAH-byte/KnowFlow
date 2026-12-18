@@ -1,10 +1,18 @@
 import io
 import logging
+import sys
+from types import SimpleNamespace
+import asyncio
 import pytest
 from unittest.mock import patch, MagicMock
 from uuid import uuid4
 
-from app.config import Settings, get_settings
+from app.config import (
+    GEMINI_CHROMA_COLLECTION,
+    GEMINI_EMBEDDING_MODEL,
+    Settings,
+    get_settings,
+)
 from app.db.repositories import DocumentRepository, ChunkRepository, UserRepository
 from app.services.storage import LocalStorage
 from app.services.ingestion import IngestionService
@@ -111,12 +119,111 @@ def test_get_embeddings_uses_cached(db_session):
     assert hasattr(embeddings, 'embed_documents')
 
 
+def test_create_embedding_model_uses_gemini_model_and_configured_key(monkeypatch):
+    from app.rag.embeddings import create_embedding_model
+
+    calls = {}
+
+    class FakeGeminiEmbeddings:
+        def __init__(self, **kwargs):
+            calls.update(kwargs)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "langchain_google_genai",
+        SimpleNamespace(GoogleGenerativeAIEmbeddings=FakeGeminiEmbeddings),
+    )
+    settings = Settings(_env_file=None, google_api_key="google-test-key")
+
+    model = create_embedding_model(settings)
+
+    assert isinstance(model, FakeGeminiEmbeddings)
+    assert calls == {
+        "model": GEMINI_EMBEDDING_MODEL,
+        "api_key": "google-test-key",
+    }
+
+
+def test_create_embedding_model_requires_api_key():
+    from app.rag.embeddings import create_embedding_model
+
+    with pytest.raises(RuntimeError, match="GOOGLE_API_KEY"):
+        create_embedding_model(Settings(_env_file=None))
+
+
 def test_get_chroma_client_uses_cached(db_session):
     """Test get_chroma_client returns cached client from lifespan."""
     settings = get_settings()
     chroma = get_chroma_client(settings)
     assert chroma is not None
     assert hasattr(chroma, 'add_documents')
+
+
+def test_get_chroma_client_uses_separate_gemini_collection(monkeypatch):
+    import app.rag.pipeline as pipeline
+
+    calls = {}
+
+    class FakeChroma:
+        def __init__(self, **kwargs):
+            calls.update(kwargs)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "langchain_chroma",
+        SimpleNamespace(Chroma=FakeChroma),
+    )
+    monkeypatch.setattr(get_model_state(), "chroma_client", None)
+    monkeypatch.setattr(get_model_state(), "embeddings", MockEmbeddings())
+
+    client = pipeline.get_chroma_client(Settings())
+
+    assert isinstance(client, FakeChroma)
+    assert calls["collection_name"] == GEMINI_CHROMA_COLLECTION
+    assert calls["collection_metadata"] == {"hnsw:space": "cosine"}
+
+
+def test_lifespan_loads_gemini_collection_without_local_models(monkeypatch):
+    import importlib
+    from fastapi import FastAPI
+
+    lifespan_module = importlib.import_module("app.lifespan")
+    settings = Settings(_env_file=None, google_api_key="google-test-key")
+    embeddings = object()
+    chroma_calls = {}
+
+    class FakeChroma:
+        def __init__(self, **kwargs):
+            chroma_calls.update(kwargs)
+
+    state = get_model_state()
+    state.embeddings = None
+    state.chroma_client = None
+    state.loaded = False
+    monkeypatch.setattr(lifespan_module, "get_settings", lambda: settings)
+    monkeypatch.setattr(lifespan_module, "ensure_data_dirs", lambda settings: None)
+    monkeypatch.setattr(
+        lifespan_module,
+        "create_embedding_model",
+        lambda settings: embeddings,
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "langchain_chroma",
+        SimpleNamespace(Chroma=FakeChroma),
+    )
+
+    async def verify_lifespan():
+        async with lifespan_module.lifespan(FastAPI()):
+            assert state.loaded
+            assert state.embeddings is embeddings
+            assert not hasattr(state, "reranker")
+            assert chroma_calls["collection_name"] == GEMINI_CHROMA_COLLECTION
+            assert chroma_calls["collection_metadata"] == {"hnsw:space": "cosine"}
+
+    asyncio.run(verify_lifespan())
+    assert not state.loaded
+    assert state.embeddings is None
 
 
 def test_process_document_pipeline_mocked(db_session, mock_pdf_loader):

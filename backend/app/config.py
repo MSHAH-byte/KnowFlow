@@ -9,6 +9,10 @@ from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+GEMINI_EMBEDDING_MODEL = "gemini-embedding-001"
+GEMINI_CHROMA_COLLECTION = "knowflow_docs_gemini_embedding_001"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -37,6 +41,7 @@ class Settings(BaseSettings):
 
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-120b"
+    google_api_key: str = ""
 
     owner_email: str = ""
     owner_password_hash: str = ""
@@ -68,6 +73,12 @@ class Settings(BaseSettings):
                 self.owner_password_hash
             ):
                 raise ValueError("OWNER_PASSWORD_HASH must be a supported scrypt hash")
+            if not self.google_api_key.strip():
+                raise ValueError("GOOGLE_API_KEY is required in production")
+            if not self.groq_api_key.strip():
+                raise ValueError("GROQ_API_KEY is required in production")
+            if self.ollama_enabled:
+                raise ValueError("OLLAMA_ENABLED must be false in production")
             origin = urlsplit(self.frontend_origin)
             if (
                 origin.scheme != "https"
@@ -87,9 +98,6 @@ class Settings(BaseSettings):
     evidence_sufficient_relevance: float = 0.65
 
     max_upload_mb: int = 25
-
-    embedding_model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
-    reranker_model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 
     @property
     def is_production(self) -> bool:

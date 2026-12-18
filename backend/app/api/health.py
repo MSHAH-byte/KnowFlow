@@ -17,6 +17,7 @@ async def health_check(
 
     llm_status = {
         "groq": bool(settings.groq_api_key),
+        "ollama": settings.is_local and settings.ollama_enabled,
     }
 
     storage_status = "local" if settings.storage_backend == "local" else "r2"

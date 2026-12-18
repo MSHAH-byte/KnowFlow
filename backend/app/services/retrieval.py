@@ -1,12 +1,10 @@
 from dataclasses import dataclass
-from math import exp
 from typing import Sequence
 from uuid import UUID
 
 from langchain_core.documents import Document as LCDocument
 
 from app.config import Settings
-from app.lifespan import get_model_state
 from app.rag.pipeline import get_chroma_client
 
 
@@ -14,23 +12,6 @@ from app.rag.pipeline import get_chroma_client
 class ScoredChunk:
     document: LCDocument
     relevance: float
-
-
-def _get_reranker(settings: Settings):
-    model_state = get_model_state()
-    if model_state.reranker is None:
-        from sentence_transformers import CrossEncoder
-
-        model_state.reranker = CrossEncoder(
-            settings.reranker_model_name,
-            cache_folder=settings.hf_home,
-        )
-    return model_state.reranker
-
-
-def _normalized_score(score: float) -> float:
-    bounded_score = max(-60.0, min(60.0, score))
-    return 1.0 / (1.0 + exp(-bounded_score))
 
 
 def retrieve_chunks(
@@ -53,7 +34,7 @@ def retrieve_chunks(
             {"document_id": {"$in": scoped_ids}},
         ]
     }
-    candidates = get_chroma_client(settings).similarity_search(
+    candidates = get_chroma_client(settings).similarity_search_with_relevance_scores(
         query,
         k=candidate_k,
         filter=where,
@@ -61,18 +42,8 @@ def retrieve_chunks(
     if not candidates:
         return []
 
-    scores = _get_reranker(settings).predict(
-        [[query, document.page_content] for document in candidates]
-    )
-    if len(scores) != len(candidates):
-        raise RuntimeError("Reranker returned a mismatched score count")
-
-    ranked = sorted(
-        zip(candidates, scores),
-        key=lambda item: float(item[1]),
-        reverse=True,
-    )
+    ranked = sorted(candidates, key=lambda item: float(item[1]), reverse=True)
     return [
-        ScoredChunk(document, _normalized_score(float(score)))
+        ScoredChunk(document, max(0.0, min(1.0, float(score))))
         for document, score in ranked[:result_k]
     ]

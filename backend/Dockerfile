@@ -15,11 +15,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY backend/requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu --no-deps "torch==2.15.0+cpu"
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/app ./app
 COPY backend/alembic ./alembic
+COPY backend/scripts ./scripts
 
 EXPOSE 8000
 

@@ -90,6 +90,10 @@ test("chat submission creates a conversation visible in history", async ({ page 
 test("settings changes can be saved in the browser demo", async ({ page }) => {
   await page.goto("/settings");
   await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+  await expect(page.getByText("gemini-embedding-001")).toBeVisible();
+  await expect(page.getByText("Vector similarity")).toBeVisible();
+  await expect(page.getByText("ChromaDB · cosine")).toBeVisible();
+  await expect(page.getByText("ms-marco-MiniLM-L-6-v2")).toHaveCount(0);
 
   await page.getByLabel("Retrieval top-k").selectOption("15");
   await page.getByRole("button", { name: "Save changes" }).click();

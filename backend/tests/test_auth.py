@@ -23,6 +23,8 @@ def production_client():
         database_url="postgresql+psycopg://user:pass@localhost/knowflow",
         migration_database_url="postgresql+psycopg://user:pass@localhost/knowflow",
         frontend_origin=FRONTEND_ORIGIN,
+        google_api_key="google-test-key",
+        groq_api_key="groq-test-key",
         owner_email=OWNER_EMAIL,
         owner_password_hash=hash_password(OWNER_PASSWORD),
     )
@@ -46,6 +48,8 @@ def test_owner_login_without_configuration_fails_closed():
         database_url="postgresql+psycopg://user:pass@localhost/knowflow",
         migration_database_url="postgresql+psycopg://user:pass@localhost/knowflow",
         frontend_origin=FRONTEND_ORIGIN,
+        google_api_key="google-test-key",
+        groq_api_key="groq-test-key",
     )
     app.dependency_overrides[get_settings] = lambda: settings
     try:

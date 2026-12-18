@@ -1,15 +1,14 @@
-import asyncio
 from contextlib import asynccontextmanager
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import FastAPI
 
-from app.config import Settings, get_settings
+from app.config import GEMINI_CHROMA_COLLECTION, Settings, get_settings
+from app.rag.embeddings import create_embedding_model
 
 
 class ModelState:
     embeddings: Any = None
-    reranker: Any = None
     chroma_client: Any = None
     loaded: bool = False
 
@@ -21,35 +20,21 @@ def get_model_state() -> ModelState:
     return _model_state
 
 
-async def load_embeddings(settings: Settings):
-    from langchain_huggingface import HuggingFaceEmbeddings
-
+def load_embeddings(settings: Settings):
     if _model_state.embeddings is None:
-        _model_state.embeddings = HuggingFaceEmbeddings(
-            model_name=settings.embedding_model_name,
-            cache_folder=settings.hf_home,
-        )
+        _model_state.embeddings = create_embedding_model(settings)
 
 
-async def load_reranker(settings: Settings):
-    from sentence_transformers import CrossEncoder
-
-    if _model_state.reranker is None:
-        _model_state.reranker = CrossEncoder(
-            settings.reranker_model_name,
-            cache_folder=settings.hf_home,
-        )
-
-
-async def init_chroma(settings: Settings):
+def init_chroma(settings: Settings):
     from langchain_chroma import Chroma
 
     if _model_state.embeddings is None:
-        await load_embeddings(settings)
+        load_embeddings(settings)
 
     if _model_state.chroma_client is None:
         _model_state.chroma_client = Chroma(
-            collection_name="knowflow_docs",
+            collection_name=GEMINI_CHROMA_COLLECTION,
+            collection_metadata={"hnsw:space": "cosine"},
             embedding_function=_model_state.embeddings,
             persist_directory=settings.chroma_persist_dir,
         )
@@ -66,10 +51,8 @@ async def lifespan(app: FastAPI):
     else:
         app.state.default_user_ready = False
 
-    loop = asyncio.get_event_loop()
-    await loop.run_in_executor(None, lambda: asyncio.run(load_embeddings(settings)))
-    await loop.run_in_executor(None, lambda: asyncio.run(load_reranker(settings)))
-    await loop.run_in_executor(None, lambda: asyncio.run(init_chroma(settings)))
+    load_embeddings(settings)
+    init_chroma(settings)
 
     _model_state.loaded = True
 
@@ -77,7 +60,6 @@ async def lifespan(app: FastAPI):
 
     _model_state.loaded = False
     _model_state.embeddings = None
-    _model_state.reranker = None
     _model_state.chroma_client = None
 
 

@@ -105,6 +105,8 @@ def test_render_accepts_production_postgres_configuration(monkeypatch):
         database_url="postgresql+psycopg://localhost/knowflow",
         migration_database_url="postgresql+psycopg://localhost/knowflow",
         frontend_origin="https://knowflow.example",
+        google_api_key="google-test-key",
+        groq_api_key="groq-test-key",
         owner_email="owner@example.com",
         owner_password_hash=hash_password("a-long-owner-password"),
     )
@@ -121,6 +123,8 @@ def test_production_settings_allow_owner_auth_to_be_unconfigured():
         database_url="postgresql+psycopg://localhost/knowflow",
         migration_database_url="postgresql+psycopg://localhost/knowflow",
         frontend_origin="https://knowflow.example",
+        google_api_key="google-test-key",
+        groq_api_key="groq-test-key",
         owner_email="",
         owner_password_hash="",
     )
@@ -128,6 +132,44 @@ def test_production_settings_allow_owner_auth_to_be_unconfigured():
     assert settings.is_production
     assert settings.owner_email == ""
     assert settings.owner_password_hash == ""
+
+
+@pytest.mark.parametrize(
+    ("google_api_key", "groq_api_key", "message"),
+    [
+        ("", "groq-test-key", "GOOGLE_API_KEY is required"),
+        ("google-test-key", "", "GROQ_API_KEY is required"),
+    ],
+)
+def test_production_requires_google_and_groq_credentials(
+    google_api_key,
+    groq_api_key,
+    message,
+):
+    with pytest.raises(ValidationError, match=message):
+        Settings(
+            _env_file=None,
+            app_env="production",
+            database_url="postgresql+psycopg://localhost/knowflow",
+            migration_database_url="postgresql+psycopg://localhost/knowflow",
+            frontend_origin="https://knowflow.example",
+            google_api_key=google_api_key,
+            groq_api_key=groq_api_key,
+        )
+
+
+def test_production_rejects_local_ollama_provider():
+    with pytest.raises(ValidationError, match="OLLAMA_ENABLED must be false"):
+        Settings(
+            _env_file=None,
+            app_env="production",
+            database_url="postgresql+psycopg://localhost/knowflow",
+            migration_database_url="postgresql+psycopg://localhost/knowflow",
+            frontend_origin="https://knowflow.example",
+            google_api_key="google-test-key",
+            groq_api_key="groq-test-key",
+            ollama_enabled=True,
+        )
 
 
 @pytest.mark.parametrize(

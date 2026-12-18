@@ -18,7 +18,7 @@ from app.db.repositories import (
     WorkspaceSettingsRepository,
 )
 from app.exceptions import ConflictError, NotFoundError, ServiceUnavailableError, UnprocessableError
-from app.rag.llm import generate_with_groq
+from app.rag.llm import generate_with_configured_provider
 from app.schemas import ChatRequest, ChatResponse, Citation as CitationSchema, Message as MessageSchema
 from app.services.retrieval import ScoredChunk, retrieve_chunks
 
@@ -452,7 +452,7 @@ def process_chat_request(
             answer = _NO_EVIDENCE_ANSWER
             evidence = "insufficient"
         else:
-            answer, provider, model = generate_with_groq(
+            answer, provider, model = generate_with_configured_provider(
                 _prompt_for_chunks(request.question, relevant_chunks),
                 settings,
             )
