@@ -1,5 +1,35 @@
+# Virtual environment
 .venv/
+venv/
+
+# Python cache
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+
+# Environment variables and secrets
 .env
+.env.*
+!.env.example
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints/
+
+# IDE and editor files
+.vscode/
+.idea/
+
+# OS-generated files
+.DS_Store
+Thumbs.db
+
+# Local academic documents
 data/thesis.pdf
+
+# Generated vector database and local storage
+chroma/
+chroma_db/
+vectorstore/
+
+# Logs
+*.log

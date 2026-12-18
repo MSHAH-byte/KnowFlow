@@ -1,63 +1,82 @@
 # LangChain RAG — EduAI Thesis Q&A
 
-A document-based Retrieval-Augmented Generation (RAG) system built with LangChain.
+A document-based Retrieval-Augmented Generation (RAG) system built using LangChain.
 
-This project rebuilds a RAG pipeline that was previously implemented from scratch, using LangChain abstractions for document loading, text splitting, embeddings, vector storage, retrieval, prompting, and LLM interaction.
+This project rebuilds an existing RAG pipeline using LangChain abstractions for document loading, text splitting, embeddings, vector storage, retrieval, reranking, prompt construction, and LLM interaction.
 
-The system uses an academic thesis as its knowledge source and allows users to ask questions about the document through an interactive terminal interface.
+The system uses an academic thesis as its knowledge source and provides an interactive terminal interface for asking questions about the document.
 
 ## Architecture
 
 ```text
-PDF Document
-     ↓
-PyPDFLoader
-     ↓
-RecursiveCharacterTextSplitter
-     ↓
-HuggingFace Embeddings
-     ↓
-Chroma Vector Store
-     ↓
-LangChain Retriever
-     ↓
-Top 10 Candidates
-     ↓
-Cross-Encoder Reranking
-     ↓
-Top 5 Documents
-     ↓
-Prompt Template
-     ↓
-Ollama LLM
-     ↓
-Answer
+                 PDF Document
+                      |
+                      v
+                 PyPDFLoader
+                      |
+                      v
+        RecursiveCharacterTextSplitter
+                      |
+                      v
+             HuggingFace Embeddings
+                      |
+                      v
+                Chroma Vector Store
+                      |
+                      v
+               LangChain Retriever
+                      |
+                      v
+                Top 10 Candidates
+                      |
+                      v
+              Cross-Encoder Reranking
+                      |
+                      v
+                 Top 5 Documents
+                      |
+                      v
+                ChatPromptTemplate
+                      |
+                      v
+                  Ollama LLM
+                      |
+                      v
+                    Answer
+```
 
-Features
-PDF document loading
-Recursive text splitting
-Local HuggingFace embeddings
-Chroma vector database
-Semantic similarity retrieval
-Top-k retrieval
-Cross-Encoder reranking
-Prompt templates
-Local Ollama LLM
-Interactive terminal question answering
-LangChain LCEL chain composition
-Tech Stack
-Python 3.12
-LangChain
-LangChain Community
-LangChain Chroma
-LangChain HuggingFace
-LangChain Text Splitters
-PyPDF
-Sentence Transformers
-ChromaDB
-Ollama
-Project Structure:
+## Features
 
+- PDF document loading and text extraction.
+- Recursive text splitting with configurable chunk size and overlap.
+- Local HuggingFace embedding models.
+- Chroma vector database for persistent vector storage during execution.
+- Semantic similarity-based retrieval.
+- Top-k document retrieval.
+- Cross-Encoder reranking for improved relevance.
+- Structured prompt construction using LangChain.
+- Local LLM inference through Ollama.
+- Interactive terminal-based question answering.
+- LangChain Expression Language (LCEL) for chain composition.
+
+## Tech Stack
+
+| Technology | Purpose |
+|---|---|
+| Python 3.12 | Core programming language |
+| LangChain | RAG pipeline orchestration |
+| LangChain Community | Document loaders and integrations |
+| LangChain Chroma | Vector store integration |
+| LangChain HuggingFace | Embedding integration |
+| LangChain Text Splitters | Document chunking |
+| PyPDF | PDF processing |
+| Sentence Transformers | Embeddings and reranking |
+| ChromaDB | Vector storage |
+| Ollama | Local LLM inference |
+
+## Project Structure
+
+```text
 RAG_LangChain/
 │
 ├── data/
@@ -77,161 +96,243 @@ RAG_LangChain/
 ├── main.py
 ├── requirements.txt
 └── README.md
+```
 
-The PDF inside data/ is excluded from Git through .gitignore.
+The academic thesis PDF is excluded from Git using `.gitignore`.
 
-Setup
-1. Clone the repository
+## Getting Started
+
+### Prerequisites
+
+Before running the project, make sure you have:
+
+- Python 3.12
+- Git
+- Ollama installed
+- A compatible local Ollama chat model
+
+### 1. Clone the Repository
+
+```bash
 git clone <repository-url>
-2. Create a virtual environment
+cd RAG_LangChain
+```
+
+### 2. Create a Virtual Environment
+
+```bash
 python -m venv .venv
-3. Activate the virtual environment
+```
 
-Windows PowerShell:
+### 3. Activate the Virtual Environment
 
+**Windows PowerShell:**
+
+```powershell
 .venv\Scripts\Activate.ps1
-4. Install dependencies
+```
+
+**Linux / macOS:**
+
+```bash
+source .venv/bin/activate
+```
+
+### 4. Install Dependencies
+
+```bash
 pip install -r requirements.txt
-5. Install Ollama
+```
 
-Install Ollama separately and make sure a compatible local chat model is available.
+### 5. Configure Ollama
 
-The current development environment uses a custom local Ollama model:
+Install Ollama from:
 
+https://ollama.com/
+
+Make sure the Ollama service is running and a compatible chat model is available.
+
+The development environment uses a custom local model:
+
+```text
 eduai-finetuned:latest
+```
 
 This model is not included in the repository.
 
-If using another Ollama model, update:
+If you want to use another Ollama model, update the model name in:
 
+```text
 src/generator.py
+```
 
-and change the model name accordingly.
+### 6. Add Your PDF Document
 
-6. Add a document
+Place your academic thesis or another supported PDF document inside the `data/` directory.
 
-Place a PDF document at:
+The application expects the following filename by default:
 
+```text
 data/thesis.pdf
+```
 
-The application expects this filename by default.
+The PDF is not included in the Git repository.
 
-Run
+## Running the Application
+
+Start the interactive terminal application:
+
+```bash
 python main.py
+```
 
-The application will start an interactive terminal session:
+The application launches an interactive session:
 
+```text
 EduAI RAG Assistant
+
 Ask questions about the thesis.
 Type 'exit' or 'quit' to quit.
 
 Ask a question:
+```
 
-Enter questions about the document.
+Enter questions related to the document to receive context-based answers.
 
-Type exit or quit to stop the application.
+Type `exit` or `quit` to terminate the session.
 
-Retrieval Pipeline
+## Retrieval Pipeline
 
-The application retrieves the top 10 candidate documents from Chroma.
+The project implements a two-stage retrieval process to improve the relevance of the context supplied to the language model.
 
-A Cross-Encoder then evaluates the relevance of the query against those candidates and selects the top 5 documents.
+### Stage 1: Semantic Retrieval
 
-The selected documents are combined into the context supplied to the language model.
+The Chroma vector store retrieves the top 10 candidate document chunks based on semantic similarity to the user's question.
 
-This provides a two-stage retrieval process:
+### Stage 2: Cross-Encoder Reranking
 
+A Cross-Encoder evaluates the relevance of each retrieved chunk against the original query.
+
+The 10 candidates are reranked, and the top 5 most relevant documents are selected.
+
+### Stage 3: Context-Based Generation
+
+The selected documents are passed into a structured prompt, which is then processed by the local Ollama model to generate an answer.
+
+```text
+User Question
+      |
+      v
 Semantic Retrieval
-       ↓
-    Top 10
-       ↓
+      |
+      v
+  Top 10 Chunks
+      |
+      v
 Cross-Encoder
-    Reranking
-       ↓
-     Top 5
-LangChain Abstractions
+   Reranking
+      |
+      v
+  Top 5 Chunks
+      |
+      v
+Prompt Construction
+      |
+      v
+  Ollama LLM
+      |
+      v
+ Generated Answer
+```
 
-The project intentionally keeps the individual stages visible to demonstrate what LangChain abstracts.
+## LangChain Abstractions
 
-Document Loading
+The project intentionally uses individual LangChain components to demonstrate how the framework simplifies RAG development while keeping the underlying pipeline understandable.
 
-PyPDFLoader replaces manually handling PDF extraction.
+| Component | LangChain Implementation |
+|---|---|
+| Document Loading | `PyPDFLoader` |
+| Text Splitting | `RecursiveCharacterTextSplitter` |
+| Embeddings | `HuggingFaceEmbeddings` |
+| Vector Store | `Chroma` |
+| Retrieval | LangChain Retriever |
+| Prompt Construction | `ChatPromptTemplate` |
+| LLM Integration | `ChatOllama` |
+| Chain Composition | LangChain Expression Language (LCEL) |
 
-Text Splitting
+### LCEL Chain Composition
 
-RecursiveCharacterTextSplitter handles chunk creation and overlap.
+The prompt and language model are composed using LangChain Expression Language:
 
-Embeddings
-
-HuggingFaceEmbeddings provides a standardized LangChain interface around the embedding model.
-
-Vector Store
-
-Chroma provides the vector database integration.
-
-Retriever
-
-The Chroma vector store is exposed through LangChain's retriever interface:
-
-retriever.invoke(question)
-Prompt
-
-ChatPromptTemplate handles structured prompt construction.
-
-LLM
-
-ChatOllama provides a standardized interface for interacting with the local Ollama model.
-
-LCEL
-
-The prompt and model are composed using LangChain's expression language:
-
+```python
 prompt | llm
-Custom Component
+```
 
-The Cross-Encoder reranker remains a custom component because LangChain is not responsible for the specific reranking strategy used in this project.
+This provides a clean interface for connecting prompt construction and LLM execution.
 
-Learning Purpose
+### Custom Cross-Encoder Component
 
-This project was created to learn LangChain by rebuilding an existing RAG system.
+The Cross-Encoder reranker remains a custom component.
 
-The original RAG implementation was built from scratch using Python, Sentence Transformers, ChromaDB, Cross-Encoder reranking, and Ollama.
+It is responsible for scoring retrieved document chunks against the user's query and selecting the most relevant context.
 
-This version uses LangChain abstractions where appropriate while keeping the underlying RAG architecture understandable and visible.
+This keeps the retrieval strategy visible rather than hiding the entire pipeline behind a single abstraction.
 
-The goal is not to hide the implementation behind a framework, but to understand what the framework simplifies.
+## Learning Objectives
 
-Limitations
-The document must currently be provided as a PDF.
-The PDF must be placed at data/thesis.pdf.
-The application uses a local Ollama model.
-The current vector store is created when the application starts.
-Retrieval quality depends on the chunks returned by the vector search and reranker.
-The application does not maintain conversational memory between questions.
+This project was developed to understand LangChain by rebuilding an existing RAG implementation.
 
----
+The original system was implemented using:
 
-# 4. Check the project files
+- Python
+- Sentence Transformers
+- ChromaDB
+- Cross-Encoder reranking
+- Ollama
 
-Run this **one command**:
+The LangChain implementation replaces manually managed pipeline components with framework abstractions where appropriate.
 
-```powershell
-Get-ChildItem -Recurse -File | Select-Object FullName
+The main learning objectives were:
 
-You should see the important files roughly like:
+- Understanding the core components of a RAG architecture.
+- Learning LangChain document loading and text splitting.
+- Integrating HuggingFace embedding models.
+- Working with Chroma through LangChain.
+- Implementing semantic retrieval and reranking.
+- Building structured prompts.
+- Connecting local LLMs through Ollama.
+- Understanding LCEL chain composition.
 
-.gitignore
-README.md
-main.py
-requirements.txt
+The goal is not to hide the implementation behind a framework, but to understand what LangChain simplifies and how its individual components work together.
 
-src\chain.py
-src\chunker.py
-src\embeddings.py
-src\generator.py
-src\loader.py
-src\prompt.py
-src\reranker.py
-src\vectorstore.py
+## Limitations
 
-You may also see Python cache files. That's fine; .gitignore will prevent them from being committed.
+- Documents must currently be provided in PDF format.
+- The input document must be named `thesis.pdf` and placed inside `data/`.
+- The application depends on a locally installed Ollama service.
+- The configured Ollama model must be available locally.
+- The vector store is initialized when the application starts.
+- Retrieval quality depends on the embedding model, retrieved chunks, and reranking process.
+- The application does not maintain conversational memory between questions.
+- The project currently provides a terminal-based interface rather than a web application.
+
+## Future Improvements
+
+Potential improvements include:
+
+- Support for multiple PDF documents.
+- Configurable document chunking and retrieval parameters.
+- Persistent vector database storage across application runs.
+- Conversational memory.
+- Source document references in generated answers.
+- A web-based user interface.
+- Support for additional LLM providers.
+
+## Author
+
+**Muhammad Shah**
+
+Software Engineering Graduate | AI & LLM Applications
+
+- GitHub: https://github.com/MSHAH-byte
+- LinkedIn: https://linkedin.com/in/muhammadshah-se
