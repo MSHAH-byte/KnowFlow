@@ -58,9 +58,15 @@ class Settings(BaseSettings):
                 self.resolve_migration_database_url()
             except RuntimeError as exc:
                 raise ValueError(str(exc)) from exc
-            if not self.owner_email or not self.owner_password_hash:
-                raise ValueError("OWNER_EMAIL and OWNER_PASSWORD_HASH are required in production")
-            if not is_valid_password_hash(self.owner_password_hash):
+            owner_email_configured = bool(self.owner_email.strip())
+            owner_hash_configured = bool(self.owner_password_hash.strip())
+            if owner_email_configured != owner_hash_configured:
+                raise ValueError(
+                    "OWNER_EMAIL and OWNER_PASSWORD_HASH must be configured together"
+                )
+            if owner_hash_configured and not is_valid_password_hash(
+                self.owner_password_hash
+            ):
                 raise ValueError("OWNER_PASSWORD_HASH must be a supported scrypt hash")
             origin = urlsplit(self.frontend_origin)
             if (

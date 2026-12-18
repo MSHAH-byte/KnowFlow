@@ -112,3 +112,42 @@ def test_render_accepts_production_postgres_configuration(monkeypatch):
     assert settings.is_production
     assert settings.resolve_database_url().startswith("postgresql+psycopg://")
     assert settings.resolve_migration_database_url().startswith("postgresql+psycopg://")
+
+
+def test_production_settings_allow_owner_auth_to_be_unconfigured():
+    settings = Settings(
+        _env_file=None,
+        app_env="production",
+        database_url="postgresql+psycopg://localhost/knowflow",
+        migration_database_url="postgresql+psycopg://localhost/knowflow",
+        frontend_origin="https://knowflow.example",
+        owner_email="",
+        owner_password_hash="",
+    )
+
+    assert settings.is_production
+    assert settings.owner_email == ""
+    assert settings.owner_password_hash == ""
+
+
+@pytest.mark.parametrize(
+    ("owner_email", "owner_password_hash"),
+    [
+        ("owner@example.com", ""),
+        ("", "not-a-supported-hash"),
+    ],
+)
+def test_production_settings_reject_partial_owner_auth_configuration(
+    owner_email,
+    owner_password_hash,
+):
+    with pytest.raises(ValidationError, match="must be configured together"):
+        Settings(
+            _env_file=None,
+            app_env="production",
+            database_url="postgresql+psycopg://localhost/knowflow",
+            migration_database_url="postgresql+psycopg://localhost/knowflow",
+            frontend_origin="https://knowflow.example",
+            owner_email=owner_email,
+            owner_password_hash=owner_password_hash,
+        )

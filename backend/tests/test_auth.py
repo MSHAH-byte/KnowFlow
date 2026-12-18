@@ -39,6 +39,32 @@ def _login(client: TestClient, email: str = OWNER_EMAIL, password: str = OWNER_P
     )
 
 
+def test_owner_login_without_configuration_fails_closed():
+    settings = Settings(
+        _env_file=None,
+        app_env="production",
+        database_url="postgresql+psycopg://user:pass@localhost/knowflow",
+        migration_database_url="postgresql+psycopg://user:pass@localhost/knowflow",
+        frontend_origin=FRONTEND_ORIGIN,
+    )
+    app.dependency_overrides[get_settings] = lambda: settings
+    try:
+        client = TestClient(app, base_url="https://testserver")
+        with get_session_factory()() as db:
+            sessions_before = db.query(AuthSession).count()
+        response = _login(
+            client,
+            email="unconfigured@example.com",
+            password=OWNER_PASSWORD,
+        )
+
+        assert response.status_code == 401
+        with get_session_factory()() as db:
+            assert db.query(AuthSession).count() == sessions_before
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_owner_login_creates_secure_session_and_protects_api(production_client):
     response = _login(production_client)
 
