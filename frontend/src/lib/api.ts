@@ -70,10 +70,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { detail?: string } | null;
+    const isAuthAction =
+      path === "/api/v1/auth/login" || path === "/api/v1/auth/logout";
     if (
       response.status === 401 &&
-      !path.startsWith("/api/v1/auth/") &&
-      typeof window !== "undefined"
+      !isAuthAction &&
+      typeof window !== "undefined" &&
+      window.location.pathname !== "/login"
     ) {
       window.location.assign("/login");
     }

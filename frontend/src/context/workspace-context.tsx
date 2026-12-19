@@ -11,7 +11,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { api, usesHttpApi } from "@/lib/api";
+import { api, getOwnerSession, usesHttpApi } from "@/lib/api";
 import { seedConversations, seedDocuments, seedSettings } from "@/data/seed";
 import type {
   ChatRequest,
@@ -199,6 +199,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setLoadError(null);
     try {
       if (usesHttpApi) {
+        await getOwnerSession();
         const [documents, conversations, settings] = await Promise.all([
           api.listDocuments(),
           api.listConversations(),
