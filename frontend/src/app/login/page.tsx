@@ -55,7 +55,7 @@ export default function LoginPage() {
     <main className={styles.page}>
       <section className={styles.card}>
         <span className="eyebrow">KNOWFLOW AI</span>
-        <h1>Owner sign in</h1>
+        <h1>Sign in</h1>
         <p>Sign in to access your private research workspace.</p>
         <form className={styles.form} onSubmit={submit}>
           <label htmlFor="owner-email">Email</label>
@@ -81,6 +81,9 @@ export default function LoginPage() {
             {submitting ? "Signing in…" : "Sign in"}
           </button>
         </form>
+        <p className={styles.authLink}>
+          New to KnowFlow? <a href="/register">Create an account</a>
+        </p>
       </section>
     </main>
   );

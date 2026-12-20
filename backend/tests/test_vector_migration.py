@@ -1,22 +1,45 @@
 from uuid import uuid4
 
 from sqlalchemy import create_engine, select
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.db.models import Base, Document
 from app.db.repositories import DocumentRepository, UserRepository
 from app.services import vector_migration
+from database_safety import (
+    sqlite_url_for_path,
+    validate_sqlite_test_database_url,
+    validate_sqlite_test_session_target,
+)
 
 
 def test_gemini_reindex_is_non_destructive_and_reports_missing_originals(
     tmp_path,
     monkeypatch,
 ):
-    engine = create_engine(f"sqlite:///{tmp_path / 'reindex.sqlite'}")
+    database_url = sqlite_url_for_path(tmp_path / "reindex.sqlite")
+    validate_sqlite_test_database_url(database_url, tmp_path)
+    engine = create_engine(database_url)
+    validate_sqlite_test_database_url(database_url, tmp_path)
+    if engine.url != make_url(database_url):
+        raise RuntimeError(
+            "Vector migration test engine does not match its approved target"
+        )
     Base.metadata.create_all(engine)
 
-    with Session(engine) as db:
+    def validate_session_target(session):
+        validate_sqlite_test_session_target(session, database_url, tmp_path)
+
+    with Session(
+        engine,
+        info={
+            "test_database_safety_validator": validate_session_target,
+            "approved_sqlite_database_url": database_url,
+            "approved_sqlite_directory": tmp_path,
+        },
+    ) as db:
         user = UserRepository(db).create(
             f"{uuid4()}@migration.example",
             "Migration User",
@@ -45,6 +68,7 @@ def test_gemini_reindex_is_non_destructive_and_reports_missing_originals(
             "local",
             "waiting.pdf",
         )
+        validate_sqlite_test_database_url(database_url, tmp_path)
         db.commit()
         available_id = available.id
         missing_id = missing.id

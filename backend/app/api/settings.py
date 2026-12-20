@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings as get_app_settings
+from app.db.models import User
 from app.db.repositories import WorkspaceSettingsRepository
 from app.deps import get_db_session, get_current_user_id, require_production_auth
 from app.schemas import WorkspaceSettings
@@ -41,9 +42,29 @@ async def read_settings(
             default_scope="all",
         )
 
-    raise HTTPException(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail="Settings persistence not implemented in this milestone",
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required",
+        )
+    display_name = user.display_name or (user.email or "").split("@", 1)[0]
+    settings = repo.upsert(
+        user_id=user_id,
+        display_name=display_name,
+        email=user.email or "",
+        workspace_name="KnowFlow",
+        provider="Groq",
+        top_k=10,
+        default_scope="all",
+    )
+    return WorkspaceSettings(
+        display_name=settings.display_name,
+        email=settings.email,
+        workspace_name=settings.workspace_name,
+        provider="Groq",
+        top_k=settings.top_k,
+        default_scope=settings.default_scope,
     )
 
 

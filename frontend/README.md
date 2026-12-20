@@ -20,19 +20,15 @@ Open http://localhost:3000. The workspace starts with sample documents and resea
 - Files with `fail` in the name demonstrate an isolated ingestion failure. Retry completes the simulation.
 - `src/lib/api.ts` contains the typed service boundary. Mock services are used by default. `NEXT_PUBLIC_USE_MOCK_API=false` selects the HTTP adapter at `NEXT_PUBLIC_API_URL`.
 
-## Production owner authentication
+## Production accounts and authentication
 
-The backend has one configured owner account and database-backed sessions. Set `OWNER_EMAIL` and `OWNER_PASSWORD_HASH` in Render; never set a plaintext password. Generate a scrypt hash from the backend directory with:
+Users can register with an email address and a password of at least 12 characters. Passwords are stored as scrypt hashes in PostgreSQL. `OWNER_EMAIL` and `OWNER_PASSWORD_HASH` are optional compatibility settings for the pre-registration owner account; after that account successfully signs in, its hash is stored on the existing user record. New registrations do not depend on these settings.
 
-```powershell
-python -c "from getpass import getpass; from app.auth_security import hash_password; print(hash_password(getpass('Owner password: ')))"
-```
-
-Also set `AUTH_SESSION_TTL_SECONDS`, `APP_ENV=production`, the Neon pooled `DATABASE_URL`, the direct `MIGRATION_DATABASE_URL`, `FRONTEND_ORIGIN`, and `GROQ_API_KEY` in Render. Apply the new Alembic revision before starting the authenticated API.
+Set `APP_ENV=production`, the Neon pooled `DATABASE_URL`, the direct `MIGRATION_DATABASE_URL`, `FRONTEND_ORIGIN`, `GOOGLE_API_KEY`, and `GROQ_API_KEY` in Render. Apply Alembic migration `004` before starting the updated API; it adds a nullable password-hash column without changing existing user or document rows.
 
 On Vercel, set `NEXT_PUBLIC_USE_MOCK_API=false`, `NEXT_PUBLIC_API_URL=/backend-api`, and the server-only `KNOWFLOW_BACKEND_URL` to the Render service origin. Vercel's external rewrite proxies API requests through the frontend origin, avoiding cross-site session cookies on the default Vercel and Render domains. Set `FRONTEND_ORIGIN` to the exact Vercel production origin. Authenticated API writes require that exact `Origin`.
 
-The API uses an `HttpOnly`, `Secure` production cookie and validates an opaque token against its hashed, expiring database session record. Sign-out revokes the session. No public registration is provided.
+The API uses an `HttpOnly`, `Secure` production cookie and validates an opaque token against its hashed, expiring database session record. Sign-out revokes the session. Documents, conversations, and retrieval remain scoped to the authenticated user.
 
 ## Checks
 

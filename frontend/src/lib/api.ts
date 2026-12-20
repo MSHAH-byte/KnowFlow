@@ -90,6 +90,13 @@ export function getOwnerSession(): Promise<OwnerSession> {
   return request<OwnerSession>("/api/v1/auth/session");
 }
 
+export function registerUser(email: string, password: string): Promise<OwnerSession> {
+  return request<OwnerSession>("/api/v1/auth/register", {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
+}
+
 export function loginOwner(email: string, password: string): Promise<OwnerSession> {
   return request<OwnerSession>("/api/v1/auth/login", {
     method: "POST",

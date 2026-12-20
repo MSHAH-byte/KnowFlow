@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from langchain_core.documents import Document as LCDocument
 from sqlalchemy import create_engine, select
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from app.config import Settings
@@ -27,23 +28,67 @@ from app.rag.llm import generate_with_configured_provider, generate_with_groq
 from app.schemas import ChatRequest
 from app.services.qa import _LeaseHeartbeat, _payload_hash
 from app.services.retrieval import ScoredChunk, retrieve_chunks
+from database_safety import (
+    resolve_verified_pytest_temp_root,
+    sqlite_url_for_path,
+    validate_postgres_test_database_connection,
+    validate_postgres_test_database_url,
+    validate_sqlite_test_database_url,
+)
 
 
 @pytest.fixture
-def chat_environment(tmp_path, monkeypatch):
+def chat_environment(tmp_path, tmp_path_factory, monkeypatch):
+    pytest_temp_root = resolve_verified_pytest_temp_root(
+        tmp_path_factory.getbasetemp()
+    )
     test_database_url = os.environ.get("KNOWFLOW_TEST_DATABASE_URL")
+    postgres_test_database = bool(test_database_url)
     if test_database_url:
+        validate_postgres_test_database_url(test_database_url)
+
         engine = create_engine(test_database_url, pool_pre_ping=True)
-        if engine.dialect.name != "postgresql":
-            raise RuntimeError("KNOWFLOW_TEST_DATABASE_URL must use PostgreSQL")
     else:
         database_path = tmp_path / "m5.sqlite"
+        test_database_url = sqlite_url_for_path(database_path)
+
         engine = create_engine(
-            f"sqlite:///{database_path}",
+            test_database_url,
             connect_args={"check_same_thread": False},
         )
+
+    def validate_target(session=None):
+        bound = session.get_bind() if session is not None else engine
+        bound_engine = getattr(bound, "engine", bound)
+        bound_url = bound_engine.url.render_as_string(hide_password=False)
+        if make_url(bound_url) != make_url(test_database_url):
+            raise RuntimeError("M5 session is not bound to its approved test database")
+
+        if make_url(bound_url).get_backend_name() == "postgresql":
+            validate_postgres_test_database_url(test_database_url)
+            validate_postgres_test_database_connection(
+                bound_engine,
+                test_database_url,
+            )
+        else:
+            validate_sqlite_test_database_url(test_database_url, pytest_temp_root)
+
+    validate_target()
+    if not postgres_test_database:
         Base.metadata.create_all(engine)
-    session_factory = sessionmaker(bind=engine, expire_on_commit=True)
+
+    session_info = {"test_database_safety_validator": validate_target}
+    if not postgres_test_database:
+        session_info.update(
+            approved_sqlite_database_url=test_database_url,
+            approved_sqlite_directory=tmp_path,
+        )
+
+    session_factory = sessionmaker(
+        bind=engine,
+        info=session_info,
+        expire_on_commit=True,
+    )
 
     with session_factory() as db:
         user = UserRepository(db).create(
@@ -86,12 +131,14 @@ def chat_environment(tmp_path, monkeypatch):
         second_document_id = second_document.id
         foreign_document_id = foreign_document.id
         conversation_id = conversation.id
+        validate_target()
         db.commit()
 
     def override_db_session():
         db = session_factory()
         try:
             yield db
+            validate_target()
             db.commit()
         except Exception:
             db.rollback()

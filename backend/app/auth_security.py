@@ -12,7 +12,7 @@ _SCRYPT_LENGTH = 32
 
 def hash_password(password: str) -> str:
     if len(password) < 12:
-        raise ValueError("Owner password must be at least 12 characters")
+        raise ValueError("Password must be at least 12 characters")
     salt = secrets.token_bytes(16)
     digest = hashlib.scrypt(
         password.encode("utf-8"),

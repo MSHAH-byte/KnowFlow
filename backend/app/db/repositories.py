@@ -27,7 +27,9 @@ class UserRepository:
         return self.db.get(User, user_id)
 
     def get_by_email(self, email: str) -> Optional[User]:
-        return self.db.scalar(select(User).where(User.email == email))
+        return self.db.scalar(
+            select(User).where(func.lower(User.email) == email.strip().lower())
+        )
 
     def create(self, email: str, display_name: str = "") -> User:
         user = User(email=email, display_name=display_name)

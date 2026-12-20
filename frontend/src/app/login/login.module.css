@@ -65,3 +65,17 @@
   margin: 6px 0 0 !important;
   color: #b42318 !important;
 }
+
+.authLink {
+  margin: 20px 0 0 !important;
+  text-align: center;
+}
+
+.authLink a {
+  color: #4658d8;
+  font-weight: 600;
+}
+
+.passwordHint {
+  color: #64708a;
+}
