@@ -1,5 +1,10 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { expect, test, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type BrowserContext,
+  type Page,
+} from "@playwright/test";
 
 const BACKEND_ORIGIN = "https://knowflow-backend-dn7i.onrender.com";
 const SESSION_COOKIE = "knowflow_session";
@@ -190,6 +195,81 @@ async function signOutThroughUI(
   expect(cookies.some((cookie) => cookie.name === SESSION_COOKIE)).toBe(false);
 }
 
+function getMultiUserE2EEnvironment(): E2EEnvironment & {
+  secondaryEmail: string;
+  secondaryPassword: string;
+} {
+  const required = [
+    ["E2E_BASE_URL", process.env.E2E_BASE_URL],
+    ["E2E_OWNER_EMAIL", process.env.E2E_OWNER_EMAIL],
+    ["E2E_OWNER_PASSWORD", process.env.E2E_OWNER_PASSWORD],
+    ["E2E_SECONDARY_EMAIL", process.env.E2E_SECONDARY_EMAIL],
+    ["E2E_SECONDARY_PASSWORD", process.env.E2E_SECONDARY_PASSWORD],
+  ] as const;
+  const missing = required
+    .filter(([, value]) => !value)
+    .map(([name]) => name);
+  if (missing.length > 0) {
+    throw new Error(`Set ${missing.join(", ")} in the test process.`);
+  }
+
+  const owner = getE2EEnvironment();
+
+  return {
+    ...owner,
+    secondaryEmail: process.env.E2E_SECONDARY_EMAIL!,
+    secondaryPassword: process.env.E2E_SECONDARY_PASSWORD!,
+  };
+}
+
+async function loginThroughUI(
+  page: Page,
+  email: string,
+  password: string,
+) {
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  const loginResponsePromise = page.waitForResponse(
+    isPostTo("/api/v1/auth/login"),
+    { timeout: LOGIN_RESPONSE_TIMEOUT_MS },
+  );
+  await page.getByRole("button", { name: "Sign in" }).click();
+  return loginResponsePromise;
+}
+
+async function expectSessionEmail(
+  context: BrowserContext,
+  baseURL: string,
+  email: string,
+): Promise<void> {
+  const response = await context.request.get(apiURL(baseURL, "/auth/session"));
+  expect(response.status()).toBe(200);
+  const body = (await response.json()) as { email?: unknown };
+  expect(typeof body.email).toBe("string");
+  expect((body.email as string).toLowerCase()).toBe(email.trim().toLowerCase());
+}
+
+async function logoutTestContext(
+  context: BrowserContext,
+  baseURL: string,
+  origin: string,
+): Promise<void> {
+  const logoutResponse = await context.request.post(
+    apiURL(baseURL, "/auth/logout"),
+    { headers: { Origin: origin } },
+  );
+  expect(logoutResponse.status()).toBe(204);
+
+  const sessionResponse = await context.request.get(
+    apiURL(baseURL, "/auth/session"),
+  );
+  expect(sessionResponse.status()).toBe(401);
+
+  const cookies = await context.cookies(baseURL);
+  expect(cookies.some((cookie) => cookie.name === SESSION_COOKIE)).toBe(false);
+}
+
 test("production owner completes PDF RAG workflow (ChromaDB/Groq diagnostics not verified)", async ({
   page,
 }) => {
@@ -283,9 +363,12 @@ test("production owner completes PDF RAG workflow (ChromaDB/Groq diagnostics not
     await uploadDialog.getByRole("button", { name: "Add 1 document" }).click();
     const uploadResponse = await uploadResponsePromise;
     const uploadBody = (await uploadResponse.json().catch(() => null)) as
-      | { document?: { id?: unknown } }
+      | { document?: { id?: unknown; name?: unknown } }
       | null;
-    if (typeof uploadBody?.document?.id === "string") {
+    if (
+      typeof uploadBody?.document?.id === "string" &&
+      uploadBody.document.name === filename
+    ) {
       uploadedDocumentId = uploadBody.document.id;
     }
     expect(uploadResponse.status()).toBe(200);
@@ -479,6 +562,180 @@ test("production owner completes PDF RAG workflow (ChromaDB/Groq diagnostics not
           );
           expect(logoutResponse.status()).toBe(204);
           sessionActive = false;
+        }
+      }
+    }
+  }
+});
+
+test("production secondary user cannot access an owner's document", async ({
+  browser,
+}) => {
+  const {
+    baseURL,
+    email: ownerEmail,
+    password: ownerPassword,
+    secondaryEmail,
+    secondaryPassword,
+  } = getMultiUserE2EEnvironment();
+  const origin = new URL(baseURL).origin;
+  const runId = randomUUID();
+  const filename = `knowflow-production-isolation-${runId}.pdf`;
+  const ownerFact = `This temporary isolation test document belongs only to the owner. Run ${runId}.`;
+
+  let ownerContext: BrowserContext | undefined;
+  let secondaryContext: BrowserContext | undefined;
+  let ownerPage: Page | undefined;
+  let secondaryPage: Page | undefined;
+  let ownerSessionActive = false;
+  let secondarySessionActive = false;
+  let uploadedDocumentId: string | undefined;
+
+  try {
+    const activeOwnerContext = await browser.newContext({ baseURL });
+    ownerContext = activeOwnerContext;
+    const activeSecondaryContext = await browser.newContext({ baseURL });
+    secondaryContext = activeSecondaryContext;
+    ownerPage = await activeOwnerContext.newPage();
+    secondaryPage = await activeSecondaryContext.newPage();
+    const ownerRequest = activeOwnerContext.request;
+
+    const ownerLoginResponse = await loginThroughUI(
+      ownerPage,
+      ownerEmail,
+      ownerPassword,
+    );
+    if (ownerLoginResponse.status() === 200) {
+      ownerSessionActive = true;
+    }
+    expect(ownerLoginResponse.status()).toBe(200);
+    await expect(ownerPage).toHaveURL(/\/dashboard\/?$/);
+    await expectSessionEmail(activeOwnerContext, baseURL, ownerEmail);
+
+    await ownerPage.goto("/documents");
+    await ownerPage.getByRole("button", { name: "Upload PDFs" }).click();
+    const uploadDialog = ownerPage.getByRole("dialog", {
+      name: "Add documents",
+    });
+    await uploadDialog.locator('input[type="file"]').setInputFiles({
+      name: filename,
+      mimeType: "application/pdf",
+      buffer: createOnePagePdf(ownerFact),
+    });
+
+    const uploadResponsePromise = ownerPage.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname.endsWith(
+          "/api/v1/documents/upload",
+        ),
+      { timeout: 240_000 },
+    );
+    await uploadDialog.getByRole("button", { name: "Add 1 document" }).click();
+    const uploadResponse = await uploadResponsePromise;
+    const uploadBody = (await uploadResponse.json().catch(() => null)) as
+      | { document?: { id?: unknown } }
+      | null;
+    if (typeof uploadBody?.document?.id === "string") {
+      uploadedDocumentId = uploadBody.document.id;
+    }
+    expect(uploadResponse.status()).toBe(200);
+    if (!uploadedDocumentId) {
+      throw new Error(
+        "The isolation test upload response did not include a document ID.",
+      );
+    }
+    const ownerDocumentId = uploadedDocumentId;
+    const ownerDocumentURL = apiURL(
+      baseURL,
+      `/documents/${encodeURIComponent(ownerDocumentId)}`,
+    );
+    await expect
+      .poll(
+        async () => (await ownerRequest.get(ownerDocumentURL)).status(),
+        { timeout: 30_000, intervals: [500, 1_000, 2_000] },
+      )
+      .toBe(200);
+
+    const secondaryLoginResponse = await loginThroughUI(
+      secondaryPage,
+      secondaryEmail,
+      secondaryPassword,
+    );
+    if (secondaryLoginResponse.status() === 200) {
+      secondarySessionActive = true;
+    }
+    expect(secondaryLoginResponse.status()).toBe(200);
+    await expect(secondaryPage).toHaveURL(/\/dashboard\/?$/);
+    await expectSessionEmail(activeSecondaryContext, baseURL, secondaryEmail);
+
+    const secondaryDocumentsResponse = await activeSecondaryContext.request.get(
+      apiURL(baseURL, "/documents"),
+    );
+    expect(secondaryDocumentsResponse.status()).toBe(200);
+    const secondaryDocuments =
+      (await secondaryDocumentsResponse.json()) as Array<{
+        id?: unknown;
+      }>;
+    expect(Array.isArray(secondaryDocuments)).toBe(true);
+    expect(secondaryDocuments).toEqual([]);
+
+    await secondaryPage.goto("/documents");
+    await expect(
+      secondaryPage.getByText("No documents here yet", { exact: true }),
+    ).toBeVisible();
+
+    const foreignDocumentResponse = await activeSecondaryContext.request.get(
+      ownerDocumentURL,
+    );
+    expect(foreignDocumentResponse.status()).toBe(404);
+    await expectSessionEmail(activeSecondaryContext, baseURL, secondaryEmail);
+    await expectSessionEmail(activeOwnerContext, baseURL, ownerEmail);
+  } finally {
+    try {
+      if (uploadedDocumentId) {
+        if (!ownerContext || !ownerSessionActive) {
+          throw new Error(
+            "Cannot safely clean up the isolation test document without the owner session.",
+          );
+        }
+
+        await expectSessionEmail(ownerContext, baseURL, ownerEmail);
+        const deletionResponse = await ownerContext.request.delete(
+          apiURL(
+            baseURL,
+            `/documents/${encodeURIComponent(uploadedDocumentId)}`,
+          ),
+          { headers: { Origin: origin } },
+        );
+        expect(deletionResponse.status()).toBe(204);
+
+        const deletedDocumentResponse = await ownerContext.request.get(
+          apiURL(
+            baseURL,
+            `/documents/${encodeURIComponent(uploadedDocumentId)}`,
+          ),
+        );
+        expect(deletedDocumentResponse.status()).toBe(404);
+      }
+    } finally {
+      try {
+        if (secondaryContext && secondarySessionActive) {
+          await logoutTestContext(secondaryContext, baseURL, origin);
+          secondarySessionActive = false;
+        }
+      } finally {
+        try {
+          if (ownerContext && ownerSessionActive) {
+            await logoutTestContext(ownerContext, baseURL, origin);
+            ownerSessionActive = false;
+          }
+        } finally {
+          try {
+            await secondaryContext?.close();
+          } finally {
+            await ownerContext?.close();
+          }
         }
       }
     }
